@@ -15,6 +15,8 @@
 
 ![Настройка ключа sessionStorage в свойствах sessionTable2](sessionTable/session-table-properties.png)
 
+[Как заполнить sessionTable и вывести данные в редакторе таблиц](sessionTable/README.md#примеры-привязок)
+
 ## Подключение
 
 1. Выберите компонент и импортируйте его файл `.prs` в AggreGate.
