@@ -1,0 +1,2177 @@
+<root>
+  <properties>
+    <properties class="linked-hash-map">
+      <entry>
+        <string>componentDependencies</string>
+        <table>
+          <formatId id="0"/>
+          <records>
+            <record>
+              <value name="name">platform-ts-sdk</value>
+              <value name="link">/web/static/js/ts-api.js</value>
+            </record>
+            <record>
+              <value name="name">utils</value>
+              <value name="link">/web/static/js/sdk-component.js</value>
+            </record>
+          </records>
+        </table>
+      </entry>
+      <entry>
+        <string>childInfo</string>
+        <table>
+          <formatId id="1"/>
+          <records>
+            <record>
+              <value name="name">sessionTable</value>
+              <value name="description">Таблица в sessionStorage</value>
+              <value name="source">import React from &quot;react&quot;
+import {AbstractWebComponent} from &quot;utils&quot;
+import * as sdk from &quot;aggregate-ts-sdk&quot;
+
+const subscriptions = (() =&gt; {
+  &apos;use strict&apos;;
+
+  function abortError() {
+    const error = new Error(&apos;Subscription disposed&apos;);
+    error.name = &apos;AbortError&apos;;
+    return error;
+  }
+
+  function subscribe(options, receive, initialize) {
+    const { sdk, context, name, onValue, onError, signal, shouldHandle } = options;
+    if (!sdk || typeof sdk.DefaultContextEventListener !== &apos;function&apos;) {
+      throw new TypeError(&apos;sdk.DefaultContextEventListener is required&apos;);
+    }
+    if (!context || typeof context.addEventListener !== &apos;function&apos; ||
+        typeof context.removeEventListener !== &apos;function&apos;) {
+      throw new TypeError(&apos;An explicit SDK context is required&apos;);
+    }
+    if (typeof name !== &apos;string&apos; || !name || typeof onValue !== &apos;function&apos;) {
+      throw new TypeError(&apos;name and onValue are required&apos;);
+    }
+    if (onError !== undefined &amp;&amp; typeof onError !== &apos;function&apos;) {
+      throw new TypeError(&apos;onError must be a function&apos;);
+    }
+    if (shouldHandle !== undefined &amp;&amp; typeof shouldHandle !== &apos;function&apos;) {
+      throw new TypeError(&apos;shouldHandle must be a function&apos;);
+    }
+    if (options.reconnect !== undefined &amp;&amp; options.reconnect !== &apos;manual&apos;) {
+      throw new TypeError(&apos;Only reconnect: manual is supported&apos;);
+    }
+    const controller = new AbortController();
+    let disposed = false;
+    let started = false;
+    let settled = false;
+    let resolveReady, rejectReady;
+    const ready = new Promise((resolve, reject) =&gt; {
+      resolveReady = resolve;
+      rejectReady = reject;
+    });
+    // Callers can still await/catch the original promise; disposal in destroy()
+    // must not produce an unhandled rejection if no consumer awaited readiness.
+    ready.catch(function () {});
+
+    function report(error) {
+      if (onError) {
+        try {
+          Promise.resolve(onError(error)).catch(function (sinkError) {
+            console.error(&apos;Subscription onError failed&apos;, sinkError);
+          });
+        } catch (sinkError) {
+          console.error(&apos;Subscription onError failed&apos;, sinkError);
+        }
+      } else {
+        console.error(&apos;Subscription failed&apos;, error);
+      }
+    }
+    function remove() {
+      if (!started) return;
+      try { context.removeEventListener(name, listener); }
+      catch (error) { report(error); }
+    }
+    function dispose() {
+      if (disposed) return;
+      disposed = true;
+      controller.abort();
+      if (signal) signal.removeEventListener(&apos;abort&apos;, dispose);
+      remove();
+      if (!settled) {
+        settled = true;
+        rejectReady(abortError());
+      }
+    }
+    function fail(error) {
+      if (disposed) return;
+      if (!settled) {
+        settled = true;
+        rejectReady(error);
+      }
+      dispose();
+      report(error);
+    }
+    const listener = new (class extends sdk.DefaultContextEventListener {
+      isAsync() { return true; }
+      async shouldHandle(event) {
+        if (disposed) return false;
+        try {
+          const accepted = await super.shouldHandle(event);
+          if (!accepted || disposed) return false;
+          const selected = !shouldHandle || await shouldHandle(event);
+          return !disposed &amp;&amp; selected;
+        } catch (error) { fail(error); return false; }
+      }
+      async handle(event, definition) {
+        if (disposed) return;
+        try { await receive(event, definition, controller.signal); }
+        catch (error) { fail(error); }
+      }
+    })();
+
+    if (signal) signal.addEventListener(&apos;abort&apos;, dispose, { once: true });
+    if (signal &amp;&amp; signal.aborted) dispose();
+    if (!disposed) {
+      // Promise wrapper observes synchronous throws and asynchronous metadata
+      // failures; the object overload avoids the SDK&apos;s discarded Promise path.
+      Promise.resolve().then(function () {
+        if (disposed) return false;
+        started = true;
+        return typeof context.addEventListenerToProxy === &apos;function&apos;
+          ? context.addEventListenerToProxy(name, listener, false, true)
+          : context.addEventListener(name, listener, false);
+      }).then(async function (added) {
+        if (disposed) return;
+        if (!added) throw new Error(&apos;Listener registration refused: &apos; + name);
+        if (initialize) await initialize(controller.signal);
+        if (!disposed &amp;&amp; !settled) {
+          settled = true;
+          resolveReady();
+        }
+      }).catch(fail).finally(function () {
+        // Handles abort while remote metadata was loading and partial insertion
+        // followed by rejection. Never add a replacement listener here.
+        if (disposed) remove();
+      });
+    }
+    return { ready, dispose, signal: controller.signal };
+  }
+
+  function subscribeEvent(options) {
+    return subscribe(options, function (event, definition) {
+      return options.onValue(event.getData(), { source: &apos;event&apos;, event, definition });
+    });
+  }
+
+  function watchVariable(options) {
+    if (!options.context || typeof options.context.getVariable !== &apos;function&apos;) {
+      throw new TypeError(&apos;context.getVariable is required&apos;);
+    }
+    const constants = options.sdk &amp;&amp; options.sdk.AbstractContext;
+    if (!constants || !constants.E_UPDATED || !constants.EF_UPDATED_VARIABLE ||
+        !constants.EF_UPDATED_VALUE) {
+      throw new TypeError(&apos;sdk.AbstractContext update constants are required&apos;);
+    }
+    const variableName = options.name;
+    if (typeof variableName !== &apos;string&apos; || !variableName) {
+      throw new TypeError(&apos;A variable name is required&apos;);
+    }
+    let updates = 0;
+    return subscribe(Object.assign({}, options, { name: constants.E_UPDATED }),
+      function (event, definition) {
+        const row = event.getData().rec();
+        if (row.getString(constants.EF_UPDATED_VARIABLE) !== variableName) return;
+        const value = row.getDataTable(constants.EF_UPDATED_VALUE);
+        updates += 1;
+        return options.onValue(value, { source: &apos;event&apos;, event, definition });
+      }, async function (signal) {
+        const value = await options.context.getVariable(variableName);
+        if (!signal.aborted &amp;&amp; updates === 0) {
+          await options.onValue(value, { source: &apos;snapshot&apos; });
+        }
+      });
+  }
+
+  return { watchVariable };
+})();
+
+const channel = &quot;aggregate.sessionTable.update.v1&quot;
+const request = &quot;aggregate.sessionTable.request.v1&quot;
+
+function rowsOf(table) {
+  return table.getRecords().map(record =&gt; Object.fromEntries(
+    record.getFormat().getFields().map(field =&gt; {
+      const name = field.getName()
+      let value = record.getValue(name)
+      if (value != null) {
+        switch (field.getType()) {
+          case sdk.FieldConstants.DATATABLE_FIELD: value = rowsOf(value); break
+          case sdk.FieldConstants.LONG_FIELD: value = value.toString(); break
+          case sdk.FieldConstants.DATE_FIELD: value = sdk.DateFieldFormat.dateToString(value); break
+          case sdk.FieldConstants.DATA_FIELD: value = value.toJsonString(); break
+        }
+      }
+      return [name, value]
+    })
+  ))
+}
+
+class Model extends AbstractWebComponent {
+  init() {}
+  destroy() { this.stop?.() }
+
+  connect(key, report) {
+    const context = this.context
+    let active = true
+    let latest = null
+    let next = null
+    let writing = false
+    const echoes = []
+    const signature = table =&gt; JSON.stringify(rowsOf(table.rec().getDataTable(&quot;table&quot;)),
+      (name, value) =&gt; value &amp;&amp; typeof value === &quot;object&quot; &amp;&amp; !Array.isArray(value)
+        ? Object.fromEntries(Object.keys(value).sort().map(k =&gt; [k, value[k]])) : value)
+
+    async function apply() {
+      if (writing) return
+      writing = true
+      try {
+        while (active &amp;&amp; next) {
+          const packet = next
+          next = null
+          echoes.push(packet.signature)
+          if (echoes.length &gt; 32) echoes.shift()
+          await context.setVariable(&quot;table&quot;, packet.value.clone())
+        }
+      } catch (error) {
+        if (active) report(String(error.message || error))
+      } finally { writing = false }
+    }
+
+    const receive = packet =&gt; {
+      latest = packet
+      next = packet
+      void apply()
+    }
+    const onUpdate = event =&gt; {
+      if (event.detail.key === key &amp;&amp; event.detail.sender !== context) receive(event.detail)
+    }
+    const onRequest = event =&gt; {
+      if (event.detail.key === key &amp;&amp; latest) event.detail.reply(latest)
+    }
+    window.addEventListener(channel, onUpdate)
+    window.addEventListener(request, onRequest)
+    const watcher = subscriptions.watchVariable({sdk, context, name: &quot;table&quot;,
+      onError: error =&gt; report(String(error.message || error)),
+      onValue(value, {source}) {
+        if (!active || (source === &quot;snapshot&quot; &amp;&amp; latest)) return
+        const sig = signature(value)
+        const index = echoes.indexOf(sig)
+        if (index &gt;= 0) { echoes.splice(index, 1); return }
+        const json = JSON.stringify(rowsOf(value.rec().getDataTable(&quot;table&quot;)))
+        sessionStorage.setItem(key, json)
+        latest = {key, sender: context, value, signature: sig}
+        window.dispatchEvent(new CustomEvent(channel, {detail: latest}))
+        report(&quot;&quot;)
+      }
+    })
+    window.dispatchEvent(new CustomEvent(request, {detail: {key,
+      reply: packet =&gt; { if (!latest) receive(packet) }
+    }}))
+    const stop = () =&gt; {
+      active = false
+      next = null
+      watcher.dispose()
+      window.removeEventListener(channel, onUpdate)
+      window.removeEventListener(request, onRequest)
+    }
+    this.stop = stop
+    return stop
+  }
+}
+
+function SessionTable({ component, componentModel, table, storageKey }) {
+  const key = storageKey?.trim() || component
+  const [storageError, setStorageError] = React.useState(&quot;&quot;)
+
+  React.useEffect(() =&gt; componentModel.connect(key, setStorageError), [key, componentModel])
+
+  const rows = Array.isArray(table) ? table : []
+  const columns = rows.length ? Object.keys(rows[0]) : []
+  const display = value =&gt; value == null ? &quot;&quot; :
+    typeof value === &quot;object&quot; ? JSON.stringify(value) : String(value)
+
+  return &lt;div style={{ overflow: &quot;auto&quot;, maxHeight: &quot;100%&quot; }}&gt;
+    {storageError &amp;&amp; &lt;div role=&quot;alert&quot;&gt;Ошибка записи в sessionStorage: {storageError}&lt;/div&gt;}
+    &lt;table aria-label=&quot;Таблица&quot;&gt;
+      &lt;thead&gt;&lt;tr&gt;{columns.map(column =&gt; &lt;th key={column} scope=&quot;col&quot;&gt;{column}&lt;/th&gt;)}&lt;/tr&gt;&lt;/thead&gt;
+      &lt;tbody&gt;{rows.map((row, index) =&gt; &lt;tr key={index}&gt;
+        {columns.map(column =&gt; &lt;td key={column}&gt;{display(row[column])}&lt;/td&gt;)}
+      &lt;/tr&gt;)}&lt;/tbody&gt;
+    &lt;/table&gt;
+  &lt;/div&gt;
+}
+
+registerMySelf($COMPONENT_NAME, SessionTable, Model)
+</value>
+              <value name="compiledSource">import React from&quot;react&quot;;import{AbstractWebComponent}from&quot;utils&quot;;import*as sdk from&quot;aggregate-ts-sdk&quot;;const subscriptions=(()=&gt;{&quot;use strict&quot;;function abortError(){const error=new Error(&quot;Subscription disposed&quot;);return error.name=&quot;AbortError&quot;,error}function subscribe(options,receive,initialize){const{sdk:sdk2,context,name,onValue,onError,signal,shouldHandle}=options;if(!sdk2||typeof sdk2.DefaultContextEventListener!=&quot;function&quot;)throw new TypeError(&quot;sdk.DefaultContextEventListener is required&quot;);if(!context||typeof context.addEventListener!=&quot;function&quot;||typeof context.removeEventListener!=&quot;function&quot;)throw new TypeError(&quot;An explicit SDK context is required&quot;);if(typeof name!=&quot;string&quot;||!name||typeof onValue!=&quot;function&quot;)throw new TypeError(&quot;name and onValue are required&quot;);if(onError!==void 0&amp;&amp;typeof onError!=&quot;function&quot;)throw new TypeError(&quot;onError must be a function&quot;);if(shouldHandle!==void 0&amp;&amp;typeof shouldHandle!=&quot;function&quot;)throw new TypeError(&quot;shouldHandle must be a function&quot;);if(options.reconnect!==void 0&amp;&amp;options.reconnect!==&quot;manual&quot;)throw new TypeError(&quot;Only reconnect: manual is supported&quot;);const controller=new AbortController;let disposed=!1,started=!1,settled=!1,resolveReady,rejectReady;const ready=new Promise((resolve,reject)=&gt;{resolveReady=resolve,rejectReady=reject});ready.catch(function(){});function report(error){if(onError)try{Promise.resolve(onError(error)).catch(function(sinkError){console.error(&quot;Subscription onError failed&quot;,sinkError)})}catch(sinkError){console.error(&quot;Subscription onError failed&quot;,sinkError)}else console.error(&quot;Subscription failed&quot;,error)}function remove(){if(started)try{context.removeEventListener(name,listener)}catch(error){report(error)}}function dispose(){disposed||(disposed=!0,controller.abort(),signal&amp;&amp;signal.removeEventListener(&quot;abort&quot;,dispose),remove(),settled||(settled=!0,rejectReady(abortError())))}function fail(error){disposed||(settled||(settled=!0,rejectReady(error)),dispose(),report(error))}const listener=new class extends sdk2.DefaultContextEventListener{isAsync(){return!0}async shouldHandle(event){if(disposed)return!1;try{if(!await super.shouldHandle(event)||disposed)return!1;const selected=!shouldHandle||await shouldHandle(event);return!disposed&amp;&amp;selected}catch(error){return fail(error),!1}}async handle(event,definition){if(!disposed)try{await receive(event,definition,controller.signal)}catch(error){fail(error)}}};return signal&amp;&amp;signal.addEventListener(&quot;abort&quot;,dispose,{once:!0}),signal&amp;&amp;signal.aborted&amp;&amp;dispose(),disposed||Promise.resolve().then(function(){return disposed?!1:(started=!0,typeof context.addEventListenerToProxy==&quot;function&quot;?context.addEventListenerToProxy(name,listener,!1,!0):context.addEventListener(name,listener,!1))}).then(async function(added){if(!disposed){if(!added)throw new Error(&quot;Listener registration refused: &quot;+name);initialize&amp;&amp;await initialize(controller.signal),!disposed&amp;&amp;!settled&amp;&amp;(settled=!0,resolveReady())}}).catch(fail).finally(function(){disposed&amp;&amp;remove()}),{ready,dispose,signal:controller.signal}}function subscribeEvent(options){return subscribe(options,function(event,definition){return options.onValue(event.getData(),{source:&quot;event&quot;,event,definition})})}function watchVariable(options){if(!options.context||typeof options.context.getVariable!=&quot;function&quot;)throw new TypeError(&quot;context.getVariable is required&quot;);const constants=options.sdk&amp;&amp;options.sdk.AbstractContext;if(!constants||!constants.E_UPDATED||!constants.EF_UPDATED_VARIABLE||!constants.EF_UPDATED_VALUE)throw new TypeError(&quot;sdk.AbstractContext update constants are required&quot;);const variableName=options.name;if(typeof variableName!=&quot;string&quot;||!variableName)throw new TypeError(&quot;A variable name is required&quot;);let updates=0;return subscribe(Object.assign({},options,{name:constants.E_UPDATED}),function(event,definition){const row=event.getData().rec();if(row.getString(constants.EF_UPDATED_VARIABLE)!==variableName)return;const value=row.getDataTable(constants.EF_UPDATED_VALUE);return updates+=1,options.onValue(value,{source:&quot;event&quot;,event,definition})},async function(signal){const value=await options.context.getVariable(variableName);!signal.aborted&amp;&amp;updates===0&amp;&amp;await options.onValue(value,{source:&quot;snapshot&quot;})})}return{watchVariable}})(),channel=&quot;aggregate.sessionTable.update.v1&quot;,request=&quot;aggregate.sessionTable.request.v1&quot;;function rowsOf(table){return table.getRecords().map(record=&gt;Object.fromEntries(record.getFormat().getFields().map(field=&gt;{const name=field.getName();let value=record.getValue(name);if(value!=null)switch(field.getType()){case sdk.FieldConstants.DATATABLE_FIELD:value=rowsOf(value);break;case sdk.FieldConstants.LONG_FIELD:value=value.toString();break;case sdk.FieldConstants.DATE_FIELD:value=sdk.DateFieldFormat.dateToString(value);break;case sdk.FieldConstants.DATA_FIELD:value=value.toJsonString();break}return[name,value]})))}class Model extends AbstractWebComponent{init(){}destroy(){this.stop?.()}connect(key,report){const context=this.context;let active=!0,latest=null,next=null,writing=!1;const echoes=[],signature=table=&gt;JSON.stringify(rowsOf(table.rec().getDataTable(&quot;table&quot;)),(name,value)=&gt;value&amp;&amp;typeof value==&quot;object&quot;&amp;&amp;!Array.isArray(value)?Object.fromEntries(Object.keys(value).sort().map(k=&gt;[k,value[k]])):value);async function apply(){if(!writing){writing=!0;try{for(;active&amp;&amp;next;){const packet=next;next=null,echoes.push(packet.signature),echoes.length&gt;32&amp;&amp;echoes.shift(),await context.setVariable(&quot;table&quot;,packet.value.clone())}}catch(error){active&amp;&amp;report(String(error.message||error))}finally{writing=!1}}}const receive=packet=&gt;{latest=packet,next=packet,apply()},onUpdate=event=&gt;{event.detail.key===key&amp;&amp;event.detail.sender!==context&amp;&amp;receive(event.detail)},onRequest=event=&gt;{event.detail.key===key&amp;&amp;latest&amp;&amp;event.detail.reply(latest)};window.addEventListener(channel,onUpdate),window.addEventListener(request,onRequest);const watcher=subscriptions.watchVariable({sdk,context,name:&quot;table&quot;,onError:error=&gt;report(String(error.message||error)),onValue(value,{source}){if(!active||source===&quot;snapshot&quot;&amp;&amp;latest)return;const sig=signature(value),index=echoes.indexOf(sig);if(index&gt;=0){echoes.splice(index,1);return}const json=JSON.stringify(rowsOf(value.rec().getDataTable(&quot;table&quot;)));sessionStorage.setItem(key,json),latest={key,sender:context,value,signature:sig},window.dispatchEvent(new CustomEvent(channel,{detail:latest})),report(&quot;&quot;)}});window.dispatchEvent(new CustomEvent(request,{detail:{key,reply:packet=&gt;{latest||receive(packet)}}}));const stop=()=&gt;{active=!1,next=null,watcher.dispose(),window.removeEventListener(channel,onUpdate),window.removeEventListener(request,onRequest)};return this.stop=stop,stop}}function SessionTable({component,componentModel,table,storageKey}){const key=storageKey?.trim()||component,[storageError,setStorageError]=React.useState(&quot;&quot;);React.useEffect(()=&gt;componentModel.connect(key,setStorageError),[key,componentModel]);const rows=Array.isArray(table)?table:[],columns=rows.length?Object.keys(rows[0]):[],display=value=&gt;value==null?&quot;&quot;:typeof value==&quot;object&quot;?JSON.stringify(value):String(value);return React.createElement(&quot;div&quot;,{style:{overflow:&quot;auto&quot;,maxHeight:&quot;100%&quot;}},storageError&amp;&amp;React.createElement(&quot;div&quot;,{role:&quot;alert&quot;},&quot;\u041E\u0448\u0438\u0431\u043A\u0430 \u0437\u0430\u043F\u0438\u0441\u0438 \u0432 sessionStorage: &quot;,storageError),React.createElement(&quot;table&quot;,{&quot;aria-label&quot;:&quot;\u0422\u0430\u0431\u043B\u0438\u0446\u0430&quot;},React.createElement(&quot;thead&quot;,null,React.createElement(&quot;tr&quot;,null,columns.map(column=&gt;React.createElement(&quot;th&quot;,{key:column,scope:&quot;col&quot;},column)))),React.createElement(&quot;tbody&quot;,null,rows.map((row,index)=&gt;React.createElement(&quot;tr&quot;,{key:index},columns.map(column=&gt;React.createElement(&quot;td&quot;,{key:column},display(row[column]))))))))}registerMySelf($COMPONENT_NAME,SessionTable,Model);
+</value>
+              <value name="sourceName">a57c4e85-8741-45ab-8752-25a4c3b23812</value>
+            </record>
+          </records>
+        </table>
+      </entry>
+      <entry>
+        <string>componentVariables</string>
+        <table>
+          <formatId id="2"/>
+          <records>
+            <record>
+              <value name="name">table</value>
+              <value name="description">Таблица</value>
+              <value name="format">
+                <table>
+                  <formatId id="3"/>
+                  <records>
+                    <record>
+                      <value name="minRecords">1</value>
+                      <value name="maxRecords">1</value>
+                      <value name="fields">
+                        <table>
+                          <formatId id="4"/>
+                          <records>
+                            <record>
+                              <value name="name">table</value>
+                              <value name="type">T</value>
+                              <value name="description">Таблица</value>
+                            </record>
+                          </records>
+                        </table>
+                      </value>
+                    </record>
+                  </records>
+                </table>
+              </value>
+              <value name="writable">1</value>
+            </record>
+            <record>
+              <value name="name">storageKey</value>
+              <value name="description">Ключ sessionStorage</value>
+              <value name="format">
+                <table>
+                  <formatId id="3"/>
+                  <records>
+                    <record>
+                      <value name="minRecords">1</value>
+                      <value name="maxRecords">1</value>
+                      <value name="fields">
+                        <table>
+                          <formatId id="4"/>
+                          <records>
+                            <record>
+                              <value name="name">storageKey</value>
+                              <value name="type">S</value>
+                              <value name="description">Ключ sessionStorage</value>
+                              <value name="defaultValue"/>
+                            </record>
+                          </records>
+                        </table>
+                      </value>
+                    </record>
+                  </records>
+                </table>
+              </value>
+              <value name="writable">1</value>
+              <value name="help">Пустое значение использует имя экземпляра компонента.</value>
+            </record>
+          </records>
+        </table>
+      </entry>
+      <entry>
+        <string>componentFunctions</string>
+        <table>
+          <formatId id="5"/>
+        </table>
+      </entry>
+      <entry>
+        <string>componentEvents</string>
+        <table>
+          <formatId id="6"/>
+        </table>
+      </entry>
+    </properties>
+  </properties>
+  <formats>
+    <formats class="linked-hash-map">
+      <entry>
+        <int>0</int>
+        <format maxRecords="2147483647" reorderable="true">
+          <fields>
+            <field description="Имя" keyfield="true" name="name" type="S">
+              <help>Имя, которое будет использоваться в операторах импорта исходного кода компонента для доступа к ресурсу, на который указывает Ссылка. В случае зависимости с Именем &apos;testModule&apos; и Ссылкой, которая ссылается на ресурс, содержащий React-модуль TestModule, оператор импорта в Источнике будет выглядеть так: import TestModule from &apos;testModule&apos;;</help>
+              <defaultValue/>
+            </field>
+            <field description="Ссылка" name="link" nullable="true" type="S">
+              <help>Ссылка на целевой ресурс. Это может быть URL-адрес или ссылка на библиотеку медиа/содержимого.</help>
+              <defaultValue>
+                <nullValue/>
+              </defaultValue>
+            </field>
+          </fields>
+          <validators contentType="base64">HEseHQ==</validators>
+        </format>
+      </entry>
+      <entry>
+        <int>1</int>
+        <format maxRecords="1" minRecords="1">
+          <fields>
+            <field description="Имя" name="name" notReplicated="true" type="S">
+              <validators contentType="base64">HEkeHRxMHjEgNTAdHFIeXHcrXl7QmNC80Y8g0LzQvtC20LXRgiDRgdC+0LTQtdGA0LbQsNGC0Ywg0YLQvtC70YzQutC+INC70LDRgtC40L3RgdC60LjQtSDQsdGD0LrQstGLLCDRhtC40YTRgNGLINC4INGB0LjQvNCy0L7Qu9GLINC/0L7QtNGH0LXRgNC60LjQstCw0L3QuNGPHQ==</validators>
+              <help>Имя объекта и соответствующего контекста, необходимое для ссылки на данный контекст из других частей системы. Оно должно соответствовать соглашениям по именованию контекстов. ПРЕДУПРЕЖДЕНИЕ: изменение имени приведет к неработоспособности всех ссылок на объект.</help>
+              <defaultValue/>
+            </field>
+            <field description="Описание" name="description" notReplicated="true" type="S">
+              <validators contentType="base64">HEweMCAxMDAdHFIeW15ccHtDbnRybH1dKl5e0J7Qv9C40YHQsNC90LjQtSDQvNC+0LbQtdGCINGB0L7QtNC10YDQttCw0YLRjCDRgtC+0LvRjNC60L4g0L/QtdGH0LDRgtC90YvQtSDRgdC40LzQstC+0LvRix0=</validators>
+              <help>Описание ресурса, понятное для человека.</help>
+              <defaultValue/>
+            </field>
+            <field advanced="true" description="Исходный код" editor="code" name="source" type="S">
+              <editorOptions>typescript</editorOptions>
+              <help>Исходный код UI компонента на JavaScript. Его можно редактировать только с помощью действия Редактировать исходный код. Это действие также автоматически генерирует Скомпилированный исходный код.</help>
+              <defaultValue contentType="base64">aW1wb3J0IFJlYWN0IGZyb20gInJlYWN0IgppbXBvcnQge0Fic3RyYWN0V2ViQ29tcG9uZW50fSBmcm9tICJ1dGlscyIKCmNsYXNzIE1vZGVsIGV4dGVuZHMgQWJzdHJhY3RXZWJDb21wb25lbnQgaW1wbGVtZW50cyBXZWJDb21wb25lbnRNb2RlbCB7CiAgaW5pdCgpIHt9CiAgZGVzdHJveSgpIHt9Cn0KCmNvbnN0IENvbXBvbmVudDogUmVhY3QuRkM8Q3VzdG9tV3JhcHBlZENvbXBvbmVudFByb3BzPiA9ICh7IGNvbXBvbmVudCwgY29tcG9uZW50TW9kZWwsIHNvbWVWYXJpYWJsZSA9ICIiIH0pID0+IHsKICByZXR1cm4gPHNwYW4+SGVsbG8gV29ybGQg8J+agDwvc3Bhbj4KfTsKCnJlZ2lzdGVyTXlTZWxmKCRDT01QT05FTlRfTkFNRSwgQ29tcG9uZW50LCBNb2RlbCkK</defaultValue>
+            </field>
+            <field advanced="true" description="Скомпилированный исходный код" name="compiledSource" nullable="true" type="S">
+              <help>Код, скомпилированный из исходного кода для UI компонента. Он автоматически генерируется действием Редактировать исходный код.</help>
+              <defaultValue>import React from&quot;react&quot;;const Component=()=&gt;React.createElement(&quot;span&quot;,null,&quot;Hello World \u{1F680}&quot;);registerMySelf($COMPONENT_NAME,Component);</defaultValue>
+            </field>
+            <field description="sourceName" hidden="true" name="sourceName" nullable="true" type="S">
+              <defaultValue>
+                <nullValue/>
+              </defaultValue>
+            </field>
+          </fields>
+        </format>
+      </entry>
+      <entry>
+        <int>2</int>
+        <format maxRecords="2147483647" reorderable="true">
+          <fields>
+            <field description="Имя" keyfield="true" name="name" type="S">
+              <validators contentType="base64">HEweMSA1MB0cUh5cdyteXtCY0LzRjyDQvNC+0LbQtdGCINGB0L7QtNC10YDQttCw0YLRjCDRgtC+0LvRjNC60L4g0LvQsNGC0LjQvdGB0LrQuNC1INCx0YPQutCy0YssINGG0LjRhNGA0Ysg0Lgg0YHQuNC80LLQvtC70Ysg0L/QvtC00YfQtdGA0LrQuNCy0LDQvdC40Y8d</validators>
+              <help>Данное поле определяет имя переменной.</help>
+              <defaultValue/>
+            </field>
+            <field description="Описание" name="description" nullable="true" type="S">
+              <validators contentType="base64">HEweMCAxMDAdHFIeW15ccHtDbnRybH1dKl5e0J7Qv9C40YHQsNC90LjQtSDQvNC+0LbQtdGCINGB0L7QtNC10YDQttCw0YLRjCDRgtC+0LvRjNC60L4g0L/QtdGH0LDRgtC90YvQtSDRgdC40LzQstC+0LvRix0=</validators>
+              <help>Данное поле применяется для задания удобочитаемого для человека описания переменной.</help>
+              <defaultValue>
+                <nullValue/>
+              </defaultValue>
+            </field>
+            <field description="Формат" name="format" type="T">
+              <help>Данное поле задает формат переменной.</help>
+              <defaultValue>
+                <table>
+                  <format maxRecords="1" minRecords="1" namingExpression="print({fields}, &apos;{name}&apos;, &apos;, &apos;)">
+                    <fields>
+                      <field description="Минимальное количество записей" name="minRecords" type="I">
+                        <validators contentType="base64">HEweMCAyMTQ3NDgzNjQ3HQ==</validators>
+                        <help>Количество записей должно быть ограничено пределом, иначе, таблица будет рассматриваться как &lt;i&gt;неправильная&lt;/i&gt;.</help>
+                        <defaultValue>0</defaultValue>
+                      </field>
+                      <field description="Максимальное количество записей" extendableSelectionValues="true" name="maxRecords" type="I">
+                        <validators contentType="base64">HEweMCAyMTQ3NDgzNjQ3HQ==</validators>
+                        <selectionValues>
+                          <option description="Не ограничено">2147483647</option>
+                        </selectionValues>
+                        <help>Количество записей должно быть ограничено пределом, иначе, таблица будет рассматриваться как &lt;i&gt;неправильная&lt;/i&gt;.</help>
+                        <defaultValue>2147483647</defaultValue>
+                      </field>
+                      <field description="Поля" name="fields" type="T">
+                        <help>Каждая строка в этом свойстве определяет поле таблицы данных.</help>
+                        <defaultValue>
+                          <table>
+                            <format maxRecords="2147483647" reorderable="true">
+                              <fields>
+                                <field hidden="true" name="oldname" type="S">
+                                  <defaultValue/>
+                                </field>
+                                <field description="Имя" keyfield="true" name="name" type="S">
+                                  <validators contentType="base64">HFIeXHcrXl7QmNC80Y8g0LzQvtC20LXRgiDRgdC+0LTQtdGA0LbQsNGC0Ywg0YLQvtC70YzQutC+INC70LDRgtC40L3RgdC60LjQtSDQsdGD0LrQstGLLCDRhtC40YTRgNGLINC4INGB0LjQvNCy0L7Qu9GLINC/0L7QtNGH0LXRgNC60LjQstCw0L3QuNGPHQ==</validators>
+                                  <help>Имя поля, которое используется для ссылок на него.</help>
+                                  <defaultValue/>
+                                </field>
+                                <field description="Тип" name="type" type="S">
+                                  <selectionValues>
+                                    <option description="Целочисленный">I</option>
+                                    <option description="Строковый">S</option>
+                                    <option description="Булевский">B</option>
+                                    <option description="Длинный целочисленный">L</option>
+                                    <option description="С плавающей запятой">F</option>
+                                    <option description="С плавающей запятой (64-бит)">E</option>
+                                    <option description="Дата">D</option>
+                                    <option description="Табличный">T</option>
+                                    <option description="Цвет">C</option>
+                                    <option description="Бинарный блок">A</option>
+                                  </selectionValues>
+                                  <help>Тип поля.</help>
+                                  <defaultValue>I</defaultValue>
+                                </field>
+                                <field description="Описание" name="description" nullable="true" type="S">
+                                  <validators contentType="base64">HFIeW15ccHtDbnRybH1dKl5e0J7Qv9C40YHQsNC90LjQtSDQvNC+0LbQtdGCINGB0L7QtNC10YDQttCw0YLRjCDRgtC+0LvRjNC60L4g0L/QtdGH0LDRgtC90YvQtSDRgdC40LzQstC+0LvRix0=</validators>
+                                  <help>Текстовое описание поля.</help>
+                                  <defaultValue>
+                                    <nullValue/>
+                                  </defaultValue>
+                                </field>
+                                <field description="По умолчанию" name="defaultValue" nullable="true" type="S">
+                                  <help>Значение поля по умолчанию. Вы можете его не указывать только если поле может содержать значения NULL.</help>
+                                  <defaultValue>
+                                    <nullValue/>
+                                  </defaultValue>
+                                </field>
+                                <field description="Неизменяемое" name="readonly" type="B">
+                                  <help>Флаг, указывающий на то, что значения в этом поле доступны только для чтения. Это относится к редактированию на уровне пользовательского интерфейса, а также к некоторым операциям на уровне модели данных.</help>
+                                  <defaultValue>0</defaultValue>
+                                </field>
+                                <field description="Может быть NULL" name="nullable" type="B">
+                                  <help>Флажок, указывающий, что поле может содержать значение NULL.</help>
+                                  <defaultValue>0</defaultValue>
+                                </field>
+                                <field description="Ключевое" name="key" type="B">
+                                  <help>Флаг, указывающий на то, что поле является частью уникального ID записи, который представляет собой уникальную комбинацию всех ключевых полей, определенных в формате таблицы. Любые объявленные ключевые поля обычно заставляют операцию интеллектуального копирования таблиц использовать специальный алгоритм копирования, который сопоставляет записи по их уникальным комбинациям ключевых полей, а не по номерам записей.</help>
+                                  <defaultValue>0</defaultValue>
+                                </field>
+                                <field description="Допустимые значения" name="selvals" type="T">
+                                  <help>Список значений, которые можно выбрать для поля через раскрывающееся меню. Для каждого значения должно быть определено описание. Описания отображаются при отображении таблицы пользователю, а значения доступны при ссылке на ячейку внутри платформы.</help>
+                                  <defaultValue>
+                                    <table>
+                                      <format maxRecords="2147483647" reorderable="true">
+                                        <fields>
+                                          <field description="Значение" keyfield="true" name="value" nullable="true" type="S">
+                                            <defaultValue>
+                                              <nullValue/>
+                                            </defaultValue>
+                                          </field>
+                                          <field description="Описание" name="description" type="S">
+                                            <defaultValue/>
+                                          </field>
+                                        </fields>
+                                        <validators contentType="base64">HEseHQ==</validators>
+                                      </format>
+                                    </table>
+                                  </defaultValue>
+                                </field>
+                                <field description="Расширяемые допустимые значения" name="extselvals" type="B">
+                                  <help>Флажок, указывающий, что поле может быть установлено на любое значение, включая те, которых нет в списке в значениях выборки.</help>
+                                  <defaultValue>0</defaultValue>
+                                </field>
+                                <field advanced="true" description="Скрытый" name="hidden" type="B">
+                                  <help>Настройка скрывает поле в пользовательском интерфейсе. Но оно остается доступным на уровне модели данных.</help>
+                                  <defaultValue>0</defaultValue>
+                                </field>
+                                <field advanced="true" description="Встроенное" name="inline" type="B">
+                                  <help>&lt;p&gt;Этот флажок имеет особые значения для разных полей:&lt;/p&gt;&lt;ul&gt;&lt;li&gt;Если флажок Встроенное установлен на поле типа Data Block, значение поля будет сохранено в отдельной таблице базы данных. Значение не будет изначально загружено, если сама таблица загружается из базы данных и отправляется в AggreGate Client или внешнее приложение. Однако значение Data Block будет содержать идентификатор блока данных, который можно использовать для запуска загрузки данных Data Block из базы данных сервера. Это подходит для больших бинарных значений, таких как изображение, звук и видеофайлы.&lt;/li&gt;&lt;li&gt;Если флажок Встроенное установлен на поле Цвет, значение поля будет использоваться для выделения записей таблицы, когда она просматривается/редактируется в Редакторе Таблиц Данных. Возможно совместить флажок Встраиваемый с флажком Скрытый, чтобы спрятать в таблице само поле Цвет.&lt;/li&gt;&lt;li&gt;Если флажок Встроенное установлен на поле Таблица данных, значение поля по умолчанию будет иметь тот же формат, что и таблица, которой принадлежат эти поля. Тем самым, это делает возможным создание таблиц с неограниченным числом вложений при помощи Редактора таблиц данных.&lt;/li&gt;&lt;/ul&gt;</help>
+                                  <defaultValue>0</defaultValue>
+                                </field>
+                                <field advanced="true" description="Зашифрованное" name="encrypted" type="B">
+                                  <help>Активирует шифрование значения поля на уровне базы данных.</help>
+                                  <defaultValue>0</defaultValue>
+                                </field>
+                                <field description="Справка" editor="textarea" name="help" nullable="true" type="S">
+                                  <validators contentType="base64">HFIeW15ccHtDbnRybH1dKl5e0J7Qv9C40YHQsNC90LjQtSDQvNC+0LbQtdGCINGB0L7QtNC10YDQttCw0YLRjCDRgtC+0LvRjNC60L4g0L/QtdGH0LDRgtC90YvQtSDRgdC40LzQstC+0LvRix0=</validators>
+                                  <help>Содержимое всплывающего окна, которое отображается пользователю при наведении курсора на поле.</help>
+                                  <defaultValue>
+                                    <nullValue/>
+                                  </defaultValue>
+                                </field>
+                                <field description="Редактор" extendableSelectionValues="true" name="editor" nullable="true" type="S">
+                                  <selectionValues>
+                                    <option description="По умолчанию">
+                                      <nullValue/>
+                                    </option>
+                                    <option description="Список">list</option>
+                                    <option description="Дата">date</option>
+                                    <option description="Время">time</option>
+                                    <option description="Дата/время">dateTime</option>
+                                    <option description="Индикатор">bar</option>
+                                    <option description="Байты">bytes</option>
+                                    <option description="Формат значения">formatString</option>
+                                    <option description="Экземпляр класса">instance</option>
+                                    <option description="Период времени">period</option>
+                                    <option description="Экземпляр внешнего класса">foreignInstance</option>
+                                    <option description="Выражение">expression</option>
+                                    <option description="Выбор функции">functionselector</option>
+                                    <option description="Пароль">password</option>
+                                    <option description="Текстовый редактор">text</option>
+                                    <option description="HTML">html</option>
+                                    <option description="Текстовая область">textarea</option>
+                                    <option description="Иерархический список">hierarchicalList</option>
+                                    <option description="Встроенная текстовая область">etextarea</option>
+                                    <option description="Контекст">context</option>
+                                    <option description="Маска контекстов">contextmask</option>
+                                    <option description="Шрифт">font</option>
+                                    <option description="IP адрес">ip</option>
+                                    <option description="Бокс">box</option>
+                                    <option description="Изображение">image</option>
+                                    <option description="Звук">sound</option>
+                                    <option description="Hex">hex</option>
+                                    <option description="Ссылка">reference</option>
+                                    <option description="Активатор">activator</option>
+                                    <option description="Редактор кода">code</option>
+                                    <option description="Счетчик">spinner</option>
+                                    <option description="Уровень события">eventLevel</option>
+                                    <option description="Временной диапазон">dateRange</option>
+                                    <option description="Вычисление">evaluation</option>
+                                  </selectionValues>
+                                  <help>Данный параметр определяет, как поле отображается и изменяется в пользовательском интерфейсе.</help>
+                                  <defaultValue>
+                                    <nullValue/>
+                                  </defaultValue>
+                                </field>
+                                <field description="Опции редактора" name="editorOptions" nullable="true" type="T">
+                                  <help>Опции редактора/отрисовщика, позволяющие настраивать отрисовку значений поля в пользовательском интерфейсе.</help>
+                                  <defaultValue>
+                                    <nullValue/>
+                                  </defaultValue>
+                                </field>
+                                <field description="Валидаторы" name="validators" nullable="true" type="T">
+                                  <help>Список валидаторов, используемых для проверки, является ли значение подходящим для поля, также как опции для валидации. Платформа предоставляет несколько заранее сконфигурированных валидаторов, используемых внутренне системой для проверки пользовательского ввода.</help>
+                                  <defaultValue>
+                                    <table>
+                                      <format maxRecords="2147483647" reorderable="true">
+                                        <fields>
+                                          <field description="Тип" name="validator" nullable="true" type="S">
+                                            <selectionValues>
+                                              <option description="По умолчанию">
+                                                <nullValue/>
+                                              </option>
+                                              <option description="Валидатор идентификаторов">I</option>
+                                              <option description="Лимиты">L</option>
+                                              <option description="Не NULL">N</option>
+                                              <option description="Регулярное выражение">R</option>
+                                              <option description="Валидатор выражений">E</option>
+                                            </selectionValues>
+                                            <defaultValue>
+                                              <nullValue/>
+                                            </defaultValue>
+                                          </field>
+                                          <field description="Параметры" name="options" type="S">
+                                            <defaultValue/>
+                                          </field>
+                                        </fields>
+                                        <bindings>
+                                          <binding>
+                                            <reference>options#options</reference>
+                                            <expression>{validator} == &apos;E&apos; ? expressionEditorOptions(null) : &quot;&quot;</expression>
+                                          </binding>
+                                        </bindings>
+                                      </format>
+                                    </table>
+                                  </defaultValue>
+                                </field>
+                                <field description="Группа" name="group" nullable="true" type="S">
+                                  <help>Имя группы, к которой относится поле. Все поля из одной группы в пользовательском интерфейсе показываются вместе.</help>
+                                  <defaultValue>
+                                    <nullValue/>
+                                  </defaultValue>
+                                </field>
+                              </fields>
+                              <bindings>
+                                <binding>
+                                  <reference>editorOptions</reference>
+                                  <expression>callFunction(&quot;utilities&quot;, &quot;editorOptions&quot;, {type}, {editor}, {editorOptions})</expression>
+                                </binding>
+                                <binding>
+                                  <reference>editor#choices</reference>
+                                  <expression>{utilities:editors(&apos;{type}&apos;)}</expression>
+                                </binding>
+                              </bindings>
+                              <validators contentType="base64">HEseHQ==</validators>
+                            </format>
+                          </table>
+                        </defaultValue>
+                      </field>
+                      <field description="Сортировка разрешена" name="reorderable" type="B">
+                        <help>Флажок, указывающий, что записи в таблице могут быть переставлены местами (перестроены) во время обработки таблицы.</help>
+                        <defaultValue>1</defaultValue>
+                      </field>
+                      <field description="Запрещено изменение количества записей" name="unresizable" type="B">
+                        <help>Этот флаг указывает, что пользователи не могут добавлять или удалять строки при редактировании таблицы.</help>
+                        <defaultValue>0</defaultValue>
+                      </field>
+                      <field description="Привязки" name="bindings" type="T">
+                        <help>Список привязок данных, определяющих как изменяются значения в таблице при изменении ячеек таблицы или переменных среды во время обработки таблицы.</help>
+                        <defaultValue>
+                          <table>
+                            <format maxRecords="2147483647" reorderable="true">
+                              <fields>
+                                <field description="Цель" name="target" type="S">
+                                  <validators contentType="base64">HEweMSAyMTQ3NDgzNjQ3HQ==</validators>
+                                  <help>Поле &lt;i&gt;Цель&lt;/i&gt; для привязки имеет следующий синтаксис: &lt;b&gt;variable$field[row]#property&lt;/b&gt;. Все элементы привязки являются необязательными, за исключением field. Этот элемент указывает поле в таблице, к которому должны быть применены изменения.</help>
+                                  <defaultValue/>
+                                </field>
+                                <field description="Выражение" editor="expression" name="expression" type="S">
+                                  <editorOptions contentType="base64">HEYeHBxjb250ZXh0HRxTHRxGHk4dHEEeGh0cRB7QmtC+0L3RgtC10LrRgdGCINC/0L4g0YPQvNC+0LvRh9Cw0L3QuNGOHR0cHHRhYmxlHRxUHRxGHk4dHEEeGh0cRB7QotCw0LHQu9C40YbQsCDQv9C+INGD0LzQvtC70YfQsNC90LjRjh0dHBxyZWZlcmVuY2VzHRxUHRxGHk4dHEEeHEYeHBxyZWZlcmVuY2UdHFMdHEEeHRxEHtCh0YHRi9C70LrQsB0dHBxkZXNjcmlwdGlvbh0cUx0cQR4dHEQe0J7Qv9C40YHQsNC90LjQtR0dHR0cRB7QodGB0YvQu9C60LgdHRwcZXhwZWN0ZWRSZXN1bHQdHFMdHEYeTh0cQR4aHRxEHtCS0L7Qt9Cy0YDQsNGJ0LDQtdC80L7QtSDQt9C90LDRh9C10L3QuNC1HR0cHHBlcm1pc3Npb25zRGVzY3JpcHRpb24dHFMdHEYeTh0cQR4aHRxEHtCf0YDQsNCy0LAg0LTQvtGB0YLRg9C/0LAdHRwcY29udGV4dERlc2NyaXB0aW9uHRxTHRxGHk4dHEEeGh0cRB7QntC/0LjRgdCw0L3QuNC1INC60L7QvdGC0LXQutGB0YLQsCDQv9C+INGD0LzQvtC70YfQsNC90LjRjh0dHBx0YWJsZURlc2NyaXB0aW9uHRxTHRxGHk4dHEEeGh0cRB7QntC/0LjRgdCw0L3QuNC1INGC0LDQsdC70LjRhtGLINC/0L4g0YPQvNC+0LvRh9Cw0L3QuNGOHR0cHHJvd0Rlc2NyaXB0aW9uHRxTHRxGHk4dHEEeGh0cRB7QntC/0LjRgdCw0L3QuNC1INGA0Y/QtNCwINC/0L4g0YPQvNC+0LvRh9Cw0L3QuNGOHR0cHHR5cGUdHEkdHEYeSB0cQR4wHRxEHtCi0LjQvx0cUx4c0J7QsdGJ0LjQuR4wHRzQo9GB0LvQvtCy0LjQtR4xHR0dHBxlbnZpcm9ubWVudFZhcmlhYmxlcx0cVB0cRh5OHRxBHhxGHhwcdmFyaWFibGUdHFMdHEEeHRxEHtCf0LXRgNC10LzQtdC90L3QsNGPHR0cHGRlc2NyaXB0aW9uHRxTHRxBHh0cRB7QntC/0LjRgdCw0L3QuNC1HR0dHRxEHtCf0LXRgNC10LzQtdC90L3Ri9C1INC+0LrRgNGD0LbQtdC90LjRjx0dHE0eMR0cWB4xHR0cUh4cGh0cGh0cGh0cT2JqZWN0HRwaHRwaHRzQotC10LrRg9GJ0LDRjyDRgtCw0LHQu9C40YbQsCwg0YIuINC1LiDRgtCw0LHQu9C40YbQsCwg0LIg0LrQvtGC0L7RgNC+0Lkg0L7QsdGA0LDQsdCw0YLRi9Cy0LDRjtGC0YHRjyDQv9GA0LjQstGP0LfQutC4Lh0c0KLQtdC60YPRidCw0Y8g0L7QsdGA0LDQsdCw0YLRi9Cy0LDQtdC80LDRjyDRgdGC0YDQvtC60LAg0YLQsNCx0LvQuNGG0Ysg0L/QviDRg9C80L7Qu9GH0LDQvdC40Y4uHRwwHRwaHR0=</editorOptions>
+                                  <validators contentType="base64">HEweMSAyMTQ3NDgzNjQ3HQ==</validators>
+                                  <help>Выражение привязки может содержать только стандартные ссылки. Если ссылка указывает на ячейку в редактируемой таблице, она разрешиться в значение, содержащееся в ячейке на данный момент (которая может быть изменена пользователем, или в неё может быть записано другое значение  другой привязкой). Во всех других случаях значение будет взято из контекста сервера, как указано в разделе стандартные ссылки.</help>
+                                  <defaultValue/>
+                                </field>
+                              </fields>
+                            </format>
+                          </table>
+                        </defaultValue>
+                      </field>
+                      <field advanced="true" description="Закодированный" editor="textarea" name="encoded" readonly="true" type="S">
+                        <help>Закодированный формат таблицы</help>
+                        <defaultValue/>
+                      </field>
+                      <field description="Выражение именования" editor="expression" name="namingExpression" nullable="true" type="S">
+                        <editorOptions contentType="base64">HEYeHBxjb250ZXh0HRxTHRxGHk4dHEEeGh0cRB7QmtC+0L3RgtC10LrRgdGCINC/0L4g0YPQvNC+0LvRh9Cw0L3QuNGOHR0cHHRhYmxlHRxUHRxGHk4dHEEeGh0cRB7QotCw0LHQu9C40YbQsCDQv9C+INGD0LzQvtC70YfQsNC90LjRjh0dHBxyZWZlcmVuY2VzHRxUHRxGHk4dHEEeHEYeHBxyZWZlcmVuY2UdHFMdHEEeHRxEHtCh0YHRi9C70LrQsB0dHBxkZXNjcmlwdGlvbh0cUx0cQR4dHEQe0J7Qv9C40YHQsNC90LjQtR0dHR0cRB7QodGB0YvQu9C60LgdHRwcZXhwZWN0ZWRSZXN1bHQdHFMdHEYeTh0cQR4aHRxEHtCS0L7Qt9Cy0YDQsNGJ0LDQtdC80L7QtSDQt9C90LDRh9C10L3QuNC1HR0cHHBlcm1pc3Npb25zRGVzY3JpcHRpb24dHFMdHEYeTh0cQR4aHRxEHtCf0YDQsNCy0LAg0LTQvtGB0YLRg9C/0LAdHRwcY29udGV4dERlc2NyaXB0aW9uHRxTHRxGHk4dHEEeGh0cRB7QntC/0LjRgdCw0L3QuNC1INC60L7QvdGC0LXQutGB0YLQsCDQv9C+INGD0LzQvtC70YfQsNC90LjRjh0dHBx0YWJsZURlc2NyaXB0aW9uHRxTHRxGHk4dHEEeGh0cRB7QntC/0LjRgdCw0L3QuNC1INGC0LDQsdC70LjRhtGLINC/0L4g0YPQvNC+0LvRh9Cw0L3QuNGOHR0cHHJvd0Rlc2NyaXB0aW9uHRxTHRxGHk4dHEEeGh0cRB7QntC/0LjRgdCw0L3QuNC1INGA0Y/QtNCwINC/0L4g0YPQvNC+0LvRh9Cw0L3QuNGOHR0cHHR5cGUdHEkdHEYeSB0cQR4wHRxEHtCi0LjQvx0cUx4c0J7QsdGJ0LjQuR4wHRzQo9GB0LvQvtCy0LjQtR4xHR0dHBxlbnZpcm9ubWVudFZhcmlhYmxlcx0cVB0cRh5OHRxBHhxGHhwcdmFyaWFibGUdHFMdHEEeHRxEHtCf0LXRgNC10LzQtdC90L3QsNGPHR0cHGRlc2NyaXB0aW9uHRxTHRxBHh0cRB7QntC/0LjRgdCw0L3QuNC1HR0dHRxEHtCf0LXRgNC10LzQtdC90L3Ri9C1INC+0LrRgNGD0LbQtdC90LjRjx0dHE0eMR0cWB4xHR0cUh4cGh0cGh0cGh0cU3RyaW5nHRwaHRwaHRzQotCw0LHQu9C40YbQsCwg0YLQtdC60YHRgtC+0LLQvtC1INC+0L/QuNGB0LDQvdC40LUg0LrQvtGC0L7RgNC+0Lkg0LLRi9GH0LjRgdC70Y/QtdGC0YHRjy4dHBodHDAdHBodHQ==</editorOptions>
+                        <help>Выражение, определяющее как будет представлена таблица для пользователей в интерфейсе. Он должен возвращать строку, которая будет использоваться в качестве описания таблицы.</help>
+                        <defaultValue>
+                          <nullValue/>
+                        </defaultValue>
+                      </field>
+                    </fields>
+                    <validators contentType="base64">HEUeZTIxcGJsSmxZMjl5WkhOOUlEdzlJSHR0WVhoU1pXTnZjbVJ6ZlNBL0lHNTFiR3dnT2lBbjc3Kzk3Nys5NzcrOTc3Kzk3Nys5NzcrOTc3Kzk3Nys5NzcrOTc3Kzk3Nys5NzcrOUlPKy92ZSsvdmUrL3ZlKy92ZSsvdmUrL3ZlKy92ZSsvdmUrL3ZlKy92U0R2djczdnY3M3Z2NzN2djczdnY3M3Z2NzN2djcwZzc3Kzk3Nys5SU8rL3ZlKy92ZSsvdmUrL3ZlKy92U0R2djczdnY3M3Z2NzN2djcwZzc3Kzk3Nys5NzcrOTc3Kzk3Nys5NzcrOUxDRHZ2NzN2djczdnY3MGc3Nys5NzcrOTc3Kzk3Nys5NzcrOTc3Kzk3Nys5NzcrOTc3Kzk3Nys5NzcrOUp3PT0d</validators>
+                  </format>
+                  <records>
+                    <record/>
+                  </records>
+                </table>
+              </defaultValue>
+            </field>
+            <field description="Изменяемая" name="writable" type="B">
+              <help>Флаг, указывающий на то, что переменная перезаписываемая.</help>
+              <defaultValue>0</defaultValue>
+            </field>
+            <field description="Справка" name="help" nullable="true" type="S">
+              <help>Данное поле используется для задания подробного описания переменной.</help>
+              <defaultValue>
+                <nullValue/>
+              </defaultValue>
+            </field>
+            <field description="Группа" name="group" nullable="true" type="S">
+              <help>Данное поле определяет к какой группе относится текущая переменная. Может быть NULL, если переменная не входит в какую-либо группу.</help>
+              <defaultValue>
+                <nullValue/>
+              </defaultValue>
+            </field>
+          </fields>
+          <validators contentType="base64">HEseHQ==</validators>
+        </format>
+      </entry>
+      <entry>
+        <int>3</int>
+        <format maxRecords="1" minRecords="1" namingExpression="print({fields}, &apos;{name}&apos;, &apos;, &apos;)">
+          <fields>
+            <field description="Минимальное количество записей" name="minRecords" type="I">
+              <validators contentType="base64">HEweMCAyMTQ3NDgzNjQ3HQ==</validators>
+              <help>Количество записей должно быть ограничено пределом, иначе, таблица будет рассматриваться как &lt;i&gt;неправильная&lt;/i&gt;.</help>
+              <defaultValue>0</defaultValue>
+            </field>
+            <field description="Максимальное количество записей" extendableSelectionValues="true" name="maxRecords" type="I">
+              <validators contentType="base64">HEweMCAyMTQ3NDgzNjQ3HQ==</validators>
+              <selectionValues>
+                <option description="Не ограничено">2147483647</option>
+              </selectionValues>
+              <help>Количество записей должно быть ограничено пределом, иначе, таблица будет рассматриваться как &lt;i&gt;неправильная&lt;/i&gt;.</help>
+              <defaultValue>2147483647</defaultValue>
+            </field>
+            <field description="Поля" name="fields" type="T">
+              <help>Каждая строка в этом свойстве определяет поле таблицы данных.</help>
+              <defaultValue>
+                <table>
+                  <format maxRecords="2147483647" reorderable="true">
+                    <fields>
+                      <field hidden="true" name="oldname" type="S">
+                        <defaultValue/>
+                      </field>
+                      <field description="Имя" keyfield="true" name="name" type="S">
+                        <validators contentType="base64">HFIeXHcrXl7QmNC80Y8g0LzQvtC20LXRgiDRgdC+0LTQtdGA0LbQsNGC0Ywg0YLQvtC70YzQutC+INC70LDRgtC40L3RgdC60LjQtSDQsdGD0LrQstGLLCDRhtC40YTRgNGLINC4INGB0LjQvNCy0L7Qu9GLINC/0L7QtNGH0LXRgNC60LjQstCw0L3QuNGPHQ==</validators>
+                        <help>Имя поля, которое используется для ссылок на него.</help>
+                        <defaultValue/>
+                      </field>
+                      <field description="Тип" name="type" type="S">
+                        <selectionValues>
+                          <option description="Целочисленный">I</option>
+                          <option description="Строковый">S</option>
+                          <option description="Булевский">B</option>
+                          <option description="Длинный целочисленный">L</option>
+                          <option description="С плавающей запятой">F</option>
+                          <option description="С плавающей запятой (64-бит)">E</option>
+                          <option description="Дата">D</option>
+                          <option description="Табличный">T</option>
+                          <option description="Цвет">C</option>
+                          <option description="Бинарный блок">A</option>
+                        </selectionValues>
+                        <help>Тип поля.</help>
+                        <defaultValue>I</defaultValue>
+                      </field>
+                      <field description="Описание" name="description" nullable="true" type="S">
+                        <validators contentType="base64">HFIeW15ccHtDbnRybH1dKl5e0J7Qv9C40YHQsNC90LjQtSDQvNC+0LbQtdGCINGB0L7QtNC10YDQttCw0YLRjCDRgtC+0LvRjNC60L4g0L/QtdGH0LDRgtC90YvQtSDRgdC40LzQstC+0LvRix0=</validators>
+                        <help>Текстовое описание поля.</help>
+                        <defaultValue>
+                          <nullValue/>
+                        </defaultValue>
+                      </field>
+                      <field description="По умолчанию" name="defaultValue" nullable="true" type="S">
+                        <help>Значение поля по умолчанию. Вы можете его не указывать только если поле может содержать значения NULL.</help>
+                        <defaultValue>
+                          <nullValue/>
+                        </defaultValue>
+                      </field>
+                      <field description="Неизменяемое" name="readonly" type="B">
+                        <help>Флаг, указывающий на то, что значения в этом поле доступны только для чтения. Это относится к редактированию на уровне пользовательского интерфейса, а также к некоторым операциям на уровне модели данных.</help>
+                        <defaultValue>0</defaultValue>
+                      </field>
+                      <field description="Может быть NULL" name="nullable" type="B">
+                        <help>Флажок, указывающий, что поле может содержать значение NULL.</help>
+                        <defaultValue>0</defaultValue>
+                      </field>
+                      <field description="Ключевое" name="key" type="B">
+                        <help>Флаг, указывающий на то, что поле является частью уникального ID записи, который представляет собой уникальную комбинацию всех ключевых полей, определенных в формате таблицы. Любые объявленные ключевые поля обычно заставляют операцию интеллектуального копирования таблиц использовать специальный алгоритм копирования, который сопоставляет записи по их уникальным комбинациям ключевых полей, а не по номерам записей.</help>
+                        <defaultValue>0</defaultValue>
+                      </field>
+                      <field description="Допустимые значения" name="selvals" type="T">
+                        <help>Список значений, которые можно выбрать для поля через раскрывающееся меню. Для каждого значения должно быть определено описание. Описания отображаются при отображении таблицы пользователю, а значения доступны при ссылке на ячейку внутри платформы.</help>
+                        <defaultValue>
+                          <table>
+                            <format maxRecords="2147483647" reorderable="true">
+                              <fields>
+                                <field description="Значение" keyfield="true" name="value" nullable="true" type="S">
+                                  <defaultValue>
+                                    <nullValue/>
+                                  </defaultValue>
+                                </field>
+                                <field description="Описание" name="description" type="S">
+                                  <defaultValue/>
+                                </field>
+                              </fields>
+                              <validators contentType="base64">HEseHQ==</validators>
+                            </format>
+                          </table>
+                        </defaultValue>
+                      </field>
+                      <field description="Расширяемые допустимые значения" name="extselvals" type="B">
+                        <help>Флажок, указывающий, что поле может быть установлено на любое значение, включая те, которых нет в списке в значениях выборки.</help>
+                        <defaultValue>0</defaultValue>
+                      </field>
+                      <field advanced="true" description="Скрытый" name="hidden" type="B">
+                        <help>Настройка скрывает поле в пользовательском интерфейсе. Но оно остается доступным на уровне модели данных.</help>
+                        <defaultValue>0</defaultValue>
+                      </field>
+                      <field advanced="true" description="Встроенное" name="inline" type="B">
+                        <help>&lt;p&gt;Этот флажок имеет особые значения для разных полей:&lt;/p&gt;&lt;ul&gt;&lt;li&gt;Если флажок Встроенное установлен на поле типа Data Block, значение поля будет сохранено в отдельной таблице базы данных. Значение не будет изначально загружено, если сама таблица загружается из базы данных и отправляется в AggreGate Client или внешнее приложение. Однако значение Data Block будет содержать идентификатор блока данных, который можно использовать для запуска загрузки данных Data Block из базы данных сервера. Это подходит для больших бинарных значений, таких как изображение, звук и видеофайлы.&lt;/li&gt;&lt;li&gt;Если флажок Встроенное установлен на поле Цвет, значение поля будет использоваться для выделения записей таблицы, когда она просматривается/редактируется в Редакторе Таблиц Данных. Возможно совместить флажок Встраиваемый с флажком Скрытый, чтобы спрятать в таблице само поле Цвет.&lt;/li&gt;&lt;li&gt;Если флажок Встроенное установлен на поле Таблица данных, значение поля по умолчанию будет иметь тот же формат, что и таблица, которой принадлежат эти поля. Тем самым, это делает возможным создание таблиц с неограниченным числом вложений при помощи Редактора таблиц данных.&lt;/li&gt;&lt;/ul&gt;</help>
+                        <defaultValue>0</defaultValue>
+                      </field>
+                      <field advanced="true" description="Зашифрованное" name="encrypted" type="B">
+                        <help>Активирует шифрование значения поля на уровне базы данных.</help>
+                        <defaultValue>0</defaultValue>
+                      </field>
+                      <field description="Справка" editor="textarea" name="help" nullable="true" type="S">
+                        <validators contentType="base64">HFIeW15ccHtDbnRybH1dKl5e0J7Qv9C40YHQsNC90LjQtSDQvNC+0LbQtdGCINGB0L7QtNC10YDQttCw0YLRjCDRgtC+0LvRjNC60L4g0L/QtdGH0LDRgtC90YvQtSDRgdC40LzQstC+0LvRix0=</validators>
+                        <help>Содержимое всплывающего окна, которое отображается пользователю при наведении курсора на поле.</help>
+                        <defaultValue>
+                          <nullValue/>
+                        </defaultValue>
+                      </field>
+                      <field description="Редактор" extendableSelectionValues="true" name="editor" nullable="true" type="S">
+                        <selectionValues>
+                          <option description="По умолчанию">
+                            <nullValue/>
+                          </option>
+                          <option description="Список">list</option>
+                          <option description="Дата">date</option>
+                          <option description="Время">time</option>
+                          <option description="Дата/время">dateTime</option>
+                          <option description="Индикатор">bar</option>
+                          <option description="Байты">bytes</option>
+                          <option description="Формат значения">formatString</option>
+                          <option description="Экземпляр класса">instance</option>
+                          <option description="Период времени">period</option>
+                          <option description="Экземпляр внешнего класса">foreignInstance</option>
+                          <option description="Выражение">expression</option>
+                          <option description="Выбор функции">functionselector</option>
+                          <option description="Пароль">password</option>
+                          <option description="Текстовый редактор">text</option>
+                          <option description="HTML">html</option>
+                          <option description="Текстовая область">textarea</option>
+                          <option description="Иерархический список">hierarchicalList</option>
+                          <option description="Встроенная текстовая область">etextarea</option>
+                          <option description="Контекст">context</option>
+                          <option description="Маска контекстов">contextmask</option>
+                          <option description="Шрифт">font</option>
+                          <option description="IP адрес">ip</option>
+                          <option description="Бокс">box</option>
+                          <option description="Изображение">image</option>
+                          <option description="Звук">sound</option>
+                          <option description="Hex">hex</option>
+                          <option description="Ссылка">reference</option>
+                          <option description="Активатор">activator</option>
+                          <option description="Редактор кода">code</option>
+                          <option description="Счетчик">spinner</option>
+                          <option description="Уровень события">eventLevel</option>
+                          <option description="Временной диапазон">dateRange</option>
+                          <option description="Вычисление">evaluation</option>
+                        </selectionValues>
+                        <help>Данный параметр определяет, как поле отображается и изменяется в пользовательском интерфейсе.</help>
+                        <defaultValue>
+                          <nullValue/>
+                        </defaultValue>
+                      </field>
+                      <field description="Опции редактора" name="editorOptions" nullable="true" type="T">
+                        <help>Опции редактора/отрисовщика, позволяющие настраивать отрисовку значений поля в пользовательском интерфейсе.</help>
+                        <defaultValue>
+                          <nullValue/>
+                        </defaultValue>
+                      </field>
+                      <field description="Валидаторы" name="validators" nullable="true" type="T">
+                        <help>Список валидаторов, используемых для проверки, является ли значение подходящим для поля, также как опции для валидации. Платформа предоставляет несколько заранее сконфигурированных валидаторов, используемых внутренне системой для проверки пользовательского ввода.</help>
+                        <defaultValue>
+                          <table>
+                            <format maxRecords="2147483647" reorderable="true">
+                              <fields>
+                                <field description="Тип" name="validator" nullable="true" type="S">
+                                  <selectionValues>
+                                    <option description="По умолчанию">
+                                      <nullValue/>
+                                    </option>
+                                    <option description="Валидатор идентификаторов">I</option>
+                                    <option description="Лимиты">L</option>
+                                    <option description="Не NULL">N</option>
+                                    <option description="Регулярное выражение">R</option>
+                                    <option description="Валидатор выражений">E</option>
+                                  </selectionValues>
+                                  <defaultValue>
+                                    <nullValue/>
+                                  </defaultValue>
+                                </field>
+                                <field description="Параметры" name="options" type="S">
+                                  <defaultValue/>
+                                </field>
+                              </fields>
+                              <bindings>
+                                <binding>
+                                  <reference>options#options</reference>
+                                  <expression>{validator} == &apos;E&apos; ? expressionEditorOptions(null) : &quot;&quot;</expression>
+                                </binding>
+                              </bindings>
+                            </format>
+                          </table>
+                        </defaultValue>
+                      </field>
+                      <field description="Группа" name="group" nullable="true" type="S">
+                        <help>Имя группы, к которой относится поле. Все поля из одной группы в пользовательском интерфейсе показываются вместе.</help>
+                        <defaultValue>
+                          <nullValue/>
+                        </defaultValue>
+                      </field>
+                    </fields>
+                    <bindings>
+                      <binding>
+                        <reference>editorOptions</reference>
+                        <expression>callFunction(&quot;utilities&quot;, &quot;editorOptions&quot;, {type}, {editor}, {editorOptions})</expression>
+                      </binding>
+                      <binding>
+                        <reference>editor#choices</reference>
+                        <expression>{utilities:editors(&apos;{type}&apos;)}</expression>
+                      </binding>
+                    </bindings>
+                    <validators contentType="base64">HEseHQ==</validators>
+                  </format>
+                </table>
+              </defaultValue>
+            </field>
+            <field description="Сортировка разрешена" name="reorderable" type="B">
+              <help>Флажок, указывающий, что записи в таблице могут быть переставлены местами (перестроены) во время обработки таблицы.</help>
+              <defaultValue>1</defaultValue>
+            </field>
+            <field description="Запрещено изменение количества записей" name="unresizable" type="B">
+              <help>Этот флаг указывает, что пользователи не могут добавлять или удалять строки при редактировании таблицы.</help>
+              <defaultValue>0</defaultValue>
+            </field>
+            <field description="Привязки" name="bindings" type="T">
+              <help>Список привязок данных, определяющих как изменяются значения в таблице при изменении ячеек таблицы или переменных среды во время обработки таблицы.</help>
+              <defaultValue>
+                <table>
+                  <format maxRecords="2147483647" reorderable="true">
+                    <fields>
+                      <field description="Цель" name="target" type="S">
+                        <validators contentType="base64">HEweMSAyMTQ3NDgzNjQ3HQ==</validators>
+                        <help>Поле &lt;i&gt;Цель&lt;/i&gt; для привязки имеет следующий синтаксис: &lt;b&gt;variable$field[row]#property&lt;/b&gt;. Все элементы привязки являются необязательными, за исключением field. Этот элемент указывает поле в таблице, к которому должны быть применены изменения.</help>
+                        <defaultValue/>
+                      </field>
+                      <field description="Выражение" editor="expression" name="expression" type="S">
+                        <editorOptions contentType="base64">HEYeHBxjb250ZXh0HRxTHRxGHk4dHEEeGh0cRB7QmtC+0L3RgtC10LrRgdGCINC/0L4g0YPQvNC+0LvRh9Cw0L3QuNGOHR0cHHRhYmxlHRxUHRxGHk4dHEEeGh0cRB7QotCw0LHQu9C40YbQsCDQv9C+INGD0LzQvtC70YfQsNC90LjRjh0dHBxyZWZlcmVuY2VzHRxUHRxGHk4dHEEeHEYeHBxyZWZlcmVuY2UdHFMdHEEeHRxEHtCh0YHRi9C70LrQsB0dHBxkZXNjcmlwdGlvbh0cUx0cQR4dHEQe0J7Qv9C40YHQsNC90LjQtR0dHR0cRB7QodGB0YvQu9C60LgdHRwcZXhwZWN0ZWRSZXN1bHQdHFMdHEYeTh0cQR4aHRxEHtCS0L7Qt9Cy0YDQsNGJ0LDQtdC80L7QtSDQt9C90LDRh9C10L3QuNC1HR0cHHBlcm1pc3Npb25zRGVzY3JpcHRpb24dHFMdHEYeTh0cQR4aHRxEHtCf0YDQsNCy0LAg0LTQvtGB0YLRg9C/0LAdHRwcY29udGV4dERlc2NyaXB0aW9uHRxTHRxGHk4dHEEeGh0cRB7QntC/0LjRgdCw0L3QuNC1INC60L7QvdGC0LXQutGB0YLQsCDQv9C+INGD0LzQvtC70YfQsNC90LjRjh0dHBx0YWJsZURlc2NyaXB0aW9uHRxTHRxGHk4dHEEeGh0cRB7QntC/0LjRgdCw0L3QuNC1INGC0LDQsdC70LjRhtGLINC/0L4g0YPQvNC+0LvRh9Cw0L3QuNGOHR0cHHJvd0Rlc2NyaXB0aW9uHRxTHRxGHk4dHEEeGh0cRB7QntC/0LjRgdCw0L3QuNC1INGA0Y/QtNCwINC/0L4g0YPQvNC+0LvRh9Cw0L3QuNGOHR0cHHR5cGUdHEkdHEYeSB0cQR4wHRxEHtCi0LjQvx0cUx4c0J7QsdGJ0LjQuR4wHRzQo9GB0LvQvtCy0LjQtR4xHR0dHBxlbnZpcm9ubWVudFZhcmlhYmxlcx0cVB0cRh5OHRxBHhxGHhwcdmFyaWFibGUdHFMdHEEeHRxEHtCf0LXRgNC10LzQtdC90L3QsNGPHR0cHGRlc2NyaXB0aW9uHRxTHRxBHh0cRB7QntC/0LjRgdCw0L3QuNC1HR0dHRxEHtCf0LXRgNC10LzQtdC90L3Ri9C1INC+0LrRgNGD0LbQtdC90LjRjx0dHE0eMR0cWB4xHR0cUh4cGh0cGh0cGh0cT2JqZWN0HRwaHRwaHRzQotC10LrRg9GJ0LDRjyDRgtCw0LHQu9C40YbQsCwg0YIuINC1LiDRgtCw0LHQu9C40YbQsCwg0LIg0LrQvtGC0L7RgNC+0Lkg0L7QsdGA0LDQsdCw0YLRi9Cy0LDRjtGC0YHRjyDQv9GA0LjQstGP0LfQutC4Lh0c0KLQtdC60YPRidCw0Y8g0L7QsdGA0LDQsdCw0YLRi9Cy0LDQtdC80LDRjyDRgdGC0YDQvtC60LAg0YLQsNCx0LvQuNGG0Ysg0L/QviDRg9C80L7Qu9GH0LDQvdC40Y4uHRwwHRwaHR0=</editorOptions>
+                        <validators contentType="base64">HEweMSAyMTQ3NDgzNjQ3HQ==</validators>
+                        <help>Выражение привязки может содержать только стандартные ссылки. Если ссылка указывает на ячейку в редактируемой таблице, она разрешиться в значение, содержащееся в ячейке на данный момент (которая может быть изменена пользователем, или в неё может быть записано другое значение  другой привязкой). Во всех других случаях значение будет взято из контекста сервера, как указано в разделе стандартные ссылки.</help>
+                        <defaultValue/>
+                      </field>
+                    </fields>
+                  </format>
+                </table>
+              </defaultValue>
+            </field>
+            <field advanced="true" description="Закодированный" editor="textarea" name="encoded" readonly="true" type="S">
+              <help>Закодированный формат таблицы</help>
+              <defaultValue/>
+            </field>
+            <field description="Выражение именования" editor="expression" name="namingExpression" nullable="true" type="S">
+              <editorOptions contentType="base64">HEYeHBxjb250ZXh0HRxTHRxGHk4dHEEeGh0cRB7QmtC+0L3RgtC10LrRgdGCINC/0L4g0YPQvNC+0LvRh9Cw0L3QuNGOHR0cHHRhYmxlHRxUHRxGHk4dHEEeGh0cRB7QotCw0LHQu9C40YbQsCDQv9C+INGD0LzQvtC70YfQsNC90LjRjh0dHBxyZWZlcmVuY2VzHRxUHRxGHk4dHEEeHEYeHBxyZWZlcmVuY2UdHFMdHEEeHRxEHtCh0YHRi9C70LrQsB0dHBxkZXNjcmlwdGlvbh0cUx0cQR4dHEQe0J7Qv9C40YHQsNC90LjQtR0dHR0cRB7QodGB0YvQu9C60LgdHRwcZXhwZWN0ZWRSZXN1bHQdHFMdHEYeTh0cQR4aHRxEHtCS0L7Qt9Cy0YDQsNGJ0LDQtdC80L7QtSDQt9C90LDRh9C10L3QuNC1HR0cHHBlcm1pc3Npb25zRGVzY3JpcHRpb24dHFMdHEYeTh0cQR4aHRxEHtCf0YDQsNCy0LAg0LTQvtGB0YLRg9C/0LAdHRwcY29udGV4dERlc2NyaXB0aW9uHRxTHRxGHk4dHEEeGh0cRB7QntC/0LjRgdCw0L3QuNC1INC60L7QvdGC0LXQutGB0YLQsCDQv9C+INGD0LzQvtC70YfQsNC90LjRjh0dHBx0YWJsZURlc2NyaXB0aW9uHRxTHRxGHk4dHEEeGh0cRB7QntC/0LjRgdCw0L3QuNC1INGC0LDQsdC70LjRhtGLINC/0L4g0YPQvNC+0LvRh9Cw0L3QuNGOHR0cHHJvd0Rlc2NyaXB0aW9uHRxTHRxGHk4dHEEeGh0cRB7QntC/0LjRgdCw0L3QuNC1INGA0Y/QtNCwINC/0L4g0YPQvNC+0LvRh9Cw0L3QuNGOHR0cHHR5cGUdHEkdHEYeSB0cQR4wHRxEHtCi0LjQvx0cUx4c0J7QsdGJ0LjQuR4wHRzQo9GB0LvQvtCy0LjQtR4xHR0dHBxlbnZpcm9ubWVudFZhcmlhYmxlcx0cVB0cRh5OHRxBHhxGHhwcdmFyaWFibGUdHFMdHEEeHRxEHtCf0LXRgNC10LzQtdC90L3QsNGPHR0cHGRlc2NyaXB0aW9uHRxTHRxBHh0cRB7QntC/0LjRgdCw0L3QuNC1HR0dHRxEHtCf0LXRgNC10LzQtdC90L3Ri9C1INC+0LrRgNGD0LbQtdC90LjRjx0dHE0eMR0cWB4xHR0cUh4cGh0cGh0cGh0cU3RyaW5nHRwaHRwaHRzQotCw0LHQu9C40YbQsCwg0YLQtdC60YHRgtC+0LLQvtC1INC+0L/QuNGB0LDQvdC40LUg0LrQvtGC0L7RgNC+0Lkg0LLRi9GH0LjRgdC70Y/QtdGC0YHRjy4dHBodHDAdHBodHQ==</editorOptions>
+              <help>Выражение, определяющее как будет представлена таблица для пользователей в интерфейсе. Он должен возвращать строку, которая будет использоваться в качестве описания таблицы.</help>
+              <defaultValue>
+                <nullValue/>
+              </defaultValue>
+            </field>
+          </fields>
+          <validators contentType="base64">HEUeZTIxcGJsSmxZMjl5WkhOOUlEdzlJSHR0WVhoU1pXTnZjbVJ6ZlNBL0lHNTFiR3dnT2lBbjc3Kzk3Nys5NzcrOTc3Kzk3Nys5NzcrOTc3Kzk3Nys5NzcrOTc3Kzk3Nys5NzcrOUlPKy92ZSsvdmUrL3ZlKy92ZSsvdmUrL3ZlKy92ZSsvdmUrL3ZlKy92U0R2djczdnY3M3Z2NzN2djczdnY3M3Z2NzN2djcwZzc3Kzk3Nys5SU8rL3ZlKy92ZSsvdmUrL3ZlKy92U0R2djczdnY3M3Z2NzN2djcwZzc3Kzk3Nys5NzcrOTc3Kzk3Nys5NzcrOUxDRHZ2NzN2djczdnY3MGc3Nys5NzcrOTc3Kzk3Nys5NzcrOTc3Kzk3Nys5NzcrOTc3Kzk3Nys5NzcrOUp3PT0d</validators>
+        </format>
+      </entry>
+      <entry>
+        <int>4</int>
+        <format maxRecords="2147483647" reorderable="true">
+          <fields>
+            <field hidden="true" name="oldname" type="S">
+              <defaultValue/>
+            </field>
+            <field description="Имя" keyfield="true" name="name" type="S">
+              <validators contentType="base64">HFIeXHcrXl7QmNC80Y8g0LzQvtC20LXRgiDRgdC+0LTQtdGA0LbQsNGC0Ywg0YLQvtC70YzQutC+INC70LDRgtC40L3RgdC60LjQtSDQsdGD0LrQstGLLCDRhtC40YTRgNGLINC4INGB0LjQvNCy0L7Qu9GLINC/0L7QtNGH0LXRgNC60LjQstCw0L3QuNGPHQ==</validators>
+              <help>Имя поля, которое используется для ссылок на него.</help>
+              <defaultValue/>
+            </field>
+            <field description="Тип" name="type" type="S">
+              <selectionValues>
+                <option description="Целочисленный">I</option>
+                <option description="Строковый">S</option>
+                <option description="Булевский">B</option>
+                <option description="Длинный целочисленный">L</option>
+                <option description="С плавающей запятой">F</option>
+                <option description="С плавающей запятой (64-бит)">E</option>
+                <option description="Дата">D</option>
+                <option description="Табличный">T</option>
+                <option description="Цвет">C</option>
+                <option description="Бинарный блок">A</option>
+              </selectionValues>
+              <help>Тип поля.</help>
+              <defaultValue>I</defaultValue>
+            </field>
+            <field description="Описание" name="description" nullable="true" type="S">
+              <validators contentType="base64">HFIeW15ccHtDbnRybH1dKl5e0J7Qv9C40YHQsNC90LjQtSDQvNC+0LbQtdGCINGB0L7QtNC10YDQttCw0YLRjCDRgtC+0LvRjNC60L4g0L/QtdGH0LDRgtC90YvQtSDRgdC40LzQstC+0LvRix0=</validators>
+              <help>Текстовое описание поля.</help>
+              <defaultValue>
+                <nullValue/>
+              </defaultValue>
+            </field>
+            <field description="По умолчанию" name="defaultValue" nullable="true" type="S">
+              <help>Значение поля по умолчанию. Вы можете его не указывать только если поле может содержать значения NULL.</help>
+              <defaultValue>
+                <nullValue/>
+              </defaultValue>
+            </field>
+            <field description="Неизменяемое" name="readonly" type="B">
+              <help>Флаг, указывающий на то, что значения в этом поле доступны только для чтения. Это относится к редактированию на уровне пользовательского интерфейса, а также к некоторым операциям на уровне модели данных.</help>
+              <defaultValue>0</defaultValue>
+            </field>
+            <field description="Может быть NULL" name="nullable" type="B">
+              <help>Флажок, указывающий, что поле может содержать значение NULL.</help>
+              <defaultValue>0</defaultValue>
+            </field>
+            <field description="Ключевое" name="key" type="B">
+              <help>Флаг, указывающий на то, что поле является частью уникального ID записи, который представляет собой уникальную комбинацию всех ключевых полей, определенных в формате таблицы. Любые объявленные ключевые поля обычно заставляют операцию интеллектуального копирования таблиц использовать специальный алгоритм копирования, который сопоставляет записи по их уникальным комбинациям ключевых полей, а не по номерам записей.</help>
+              <defaultValue>0</defaultValue>
+            </field>
+            <field description="Допустимые значения" name="selvals" type="T">
+              <help>Список значений, которые можно выбрать для поля через раскрывающееся меню. Для каждого значения должно быть определено описание. Описания отображаются при отображении таблицы пользователю, а значения доступны при ссылке на ячейку внутри платформы.</help>
+              <defaultValue>
+                <table>
+                  <format maxRecords="2147483647" reorderable="true">
+                    <fields>
+                      <field description="Значение" keyfield="true" name="value" nullable="true" type="S">
+                        <defaultValue>
+                          <nullValue/>
+                        </defaultValue>
+                      </field>
+                      <field description="Описание" name="description" type="S">
+                        <defaultValue/>
+                      </field>
+                    </fields>
+                    <validators contentType="base64">HEseHQ==</validators>
+                  </format>
+                </table>
+              </defaultValue>
+            </field>
+            <field description="Расширяемые допустимые значения" name="extselvals" type="B">
+              <help>Флажок, указывающий, что поле может быть установлено на любое значение, включая те, которых нет в списке в значениях выборки.</help>
+              <defaultValue>0</defaultValue>
+            </field>
+            <field advanced="true" description="Скрытый" name="hidden" type="B">
+              <help>Настройка скрывает поле в пользовательском интерфейсе. Но оно остается доступным на уровне модели данных.</help>
+              <defaultValue>0</defaultValue>
+            </field>
+            <field advanced="true" description="Встроенное" name="inline" type="B">
+              <help>&lt;p&gt;Этот флажок имеет особые значения для разных полей:&lt;/p&gt;&lt;ul&gt;&lt;li&gt;Если флажок Встроенное установлен на поле типа Data Block, значение поля будет сохранено в отдельной таблице базы данных. Значение не будет изначально загружено, если сама таблица загружается из базы данных и отправляется в AggreGate Client или внешнее приложение. Однако значение Data Block будет содержать идентификатор блока данных, который можно использовать для запуска загрузки данных Data Block из базы данных сервера. Это подходит для больших бинарных значений, таких как изображение, звук и видеофайлы.&lt;/li&gt;&lt;li&gt;Если флажок Встроенное установлен на поле Цвет, значение поля будет использоваться для выделения записей таблицы, когда она просматривается/редактируется в Редакторе Таблиц Данных. Возможно совместить флажок Встраиваемый с флажком Скрытый, чтобы спрятать в таблице само поле Цвет.&lt;/li&gt;&lt;li&gt;Если флажок Встроенное установлен на поле Таблица данных, значение поля по умолчанию будет иметь тот же формат, что и таблица, которой принадлежат эти поля. Тем самым, это делает возможным создание таблиц с неограниченным числом вложений при помощи Редактора таблиц данных.&lt;/li&gt;&lt;/ul&gt;</help>
+              <defaultValue>0</defaultValue>
+            </field>
+            <field advanced="true" description="Зашифрованное" name="encrypted" type="B">
+              <help>Активирует шифрование значения поля на уровне базы данных.</help>
+              <defaultValue>0</defaultValue>
+            </field>
+            <field description="Справка" editor="textarea" name="help" nullable="true" type="S">
+              <validators contentType="base64">HFIeW15ccHtDbnRybH1dKl5e0J7Qv9C40YHQsNC90LjQtSDQvNC+0LbQtdGCINGB0L7QtNC10YDQttCw0YLRjCDRgtC+0LvRjNC60L4g0L/QtdGH0LDRgtC90YvQtSDRgdC40LzQstC+0LvRix0=</validators>
+              <help>Содержимое всплывающего окна, которое отображается пользователю при наведении курсора на поле.</help>
+              <defaultValue>
+                <nullValue/>
+              </defaultValue>
+            </field>
+            <field description="Редактор" extendableSelectionValues="true" name="editor" nullable="true" type="S">
+              <selectionValues>
+                <option description="По умолчанию">
+                  <nullValue/>
+                </option>
+                <option description="Список">list</option>
+                <option description="Дата">date</option>
+                <option description="Время">time</option>
+                <option description="Дата/время">dateTime</option>
+                <option description="Индикатор">bar</option>
+                <option description="Байты">bytes</option>
+                <option description="Формат значения">formatString</option>
+                <option description="Экземпляр класса">instance</option>
+                <option description="Период времени">period</option>
+                <option description="Экземпляр внешнего класса">foreignInstance</option>
+                <option description="Выражение">expression</option>
+                <option description="Выбор функции">functionselector</option>
+                <option description="Пароль">password</option>
+                <option description="Текстовый редактор">text</option>
+                <option description="HTML">html</option>
+                <option description="Текстовая область">textarea</option>
+                <option description="Иерархический список">hierarchicalList</option>
+                <option description="Встроенная текстовая область">etextarea</option>
+                <option description="Контекст">context</option>
+                <option description="Маска контекстов">contextmask</option>
+                <option description="Шрифт">font</option>
+                <option description="IP адрес">ip</option>
+                <option description="Бокс">box</option>
+                <option description="Изображение">image</option>
+                <option description="Звук">sound</option>
+                <option description="Hex">hex</option>
+                <option description="Ссылка">reference</option>
+                <option description="Активатор">activator</option>
+                <option description="Редактор кода">code</option>
+                <option description="Счетчик">spinner</option>
+                <option description="Уровень события">eventLevel</option>
+                <option description="Временной диапазон">dateRange</option>
+                <option description="Вычисление">evaluation</option>
+              </selectionValues>
+              <help>Данный параметр определяет, как поле отображается и изменяется в пользовательском интерфейсе.</help>
+              <defaultValue>
+                <nullValue/>
+              </defaultValue>
+            </field>
+            <field description="Опции редактора" name="editorOptions" nullable="true" type="T">
+              <help>Опции редактора/отрисовщика, позволяющие настраивать отрисовку значений поля в пользовательском интерфейсе.</help>
+              <defaultValue>
+                <nullValue/>
+              </defaultValue>
+            </field>
+            <field description="Валидаторы" name="validators" nullable="true" type="T">
+              <help>Список валидаторов, используемых для проверки, является ли значение подходящим для поля, также как опции для валидации. Платформа предоставляет несколько заранее сконфигурированных валидаторов, используемых внутренне системой для проверки пользовательского ввода.</help>
+              <defaultValue>
+                <table>
+                  <format maxRecords="2147483647" reorderable="true">
+                    <fields>
+                      <field description="Тип" name="validator" nullable="true" type="S">
+                        <selectionValues>
+                          <option description="По умолчанию">
+                            <nullValue/>
+                          </option>
+                          <option description="Валидатор идентификаторов">I</option>
+                          <option description="Лимиты">L</option>
+                          <option description="Не NULL">N</option>
+                          <option description="Регулярное выражение">R</option>
+                          <option description="Валидатор выражений">E</option>
+                        </selectionValues>
+                        <defaultValue>
+                          <nullValue/>
+                        </defaultValue>
+                      </field>
+                      <field description="Параметры" name="options" type="S">
+                        <defaultValue/>
+                      </field>
+                    </fields>
+                    <bindings>
+                      <binding>
+                        <reference>options#options</reference>
+                        <expression>{validator} == &apos;E&apos; ? expressionEditorOptions(null) : &quot;&quot;</expression>
+                      </binding>
+                    </bindings>
+                  </format>
+                </table>
+              </defaultValue>
+            </field>
+            <field description="Группа" name="group" nullable="true" type="S">
+              <help>Имя группы, к которой относится поле. Все поля из одной группы в пользовательском интерфейсе показываются вместе.</help>
+              <defaultValue>
+                <nullValue/>
+              </defaultValue>
+            </field>
+          </fields>
+          <bindings>
+            <binding>
+              <reference>editorOptions</reference>
+              <expression>callFunction(&quot;utilities&quot;, &quot;editorOptions&quot;, {type}, {editor}, {editorOptions})</expression>
+            </binding>
+            <binding>
+              <reference>editor#choices</reference>
+              <expression>{utilities:editors(&apos;{type}&apos;)}</expression>
+            </binding>
+          </bindings>
+          <validators contentType="base64">HEseHQ==</validators>
+        </format>
+      </entry>
+      <entry>
+        <int>5</int>
+        <format maxRecords="2147483647" reorderable="true">
+          <fields>
+            <field description="Имя" keyfield="true" name="name" type="S">
+              <validators contentType="base64">HEweMSA1MB0cUh5cdyteXtCY0LzRjyDQvNC+0LbQtdGCINGB0L7QtNC10YDQttCw0YLRjCDRgtC+0LvRjNC60L4g0LvQsNGC0LjQvdGB0LrQuNC1INCx0YPQutCy0YssINGG0LjRhNGA0Ysg0Lgg0YHQuNC80LLQvtC70Ysg0L/QvtC00YfQtdGA0LrQuNCy0LDQvdC40Y8d</validators>
+              <help>Данное поле определяет имя функции.</help>
+              <defaultValue/>
+            </field>
+            <field description="Описание" name="description" nullable="true" type="S">
+              <validators contentType="base64">HEweMCAxMDAdHFIeW15ccHtDbnRybH1dKl5e0J7Qv9C40YHQsNC90LjQtSDQvNC+0LbQtdGCINGB0L7QtNC10YDQttCw0YLRjCDRgtC+0LvRjNC60L4g0L/QtdGH0LDRgtC90YvQtSDRgdC40LzQstC+0LvRix0=</validators>
+              <help>Данное поле применяется для задания удобочитаемого для человека описания функции.</help>
+              <defaultValue>
+                <nullValue/>
+              </defaultValue>
+            </field>
+            <field description="Входной формат" name="inputformat" type="T">
+              <help>Данное поле используется для определения формата ввода функции.</help>
+              <defaultValue>
+                <table>
+                  <format maxRecords="1" minRecords="1" namingExpression="print({fields}, &apos;{name}&apos;, &apos;, &apos;)">
+                    <fields>
+                      <field description="Минимальное количество записей" name="minRecords" type="I">
+                        <validators contentType="base64">HEweMCAyMTQ3NDgzNjQ3HQ==</validators>
+                        <help>Количество записей должно быть ограничено пределом, иначе, таблица будет рассматриваться как &lt;i&gt;неправильная&lt;/i&gt;.</help>
+                        <defaultValue>0</defaultValue>
+                      </field>
+                      <field description="Максимальное количество записей" extendableSelectionValues="true" name="maxRecords" type="I">
+                        <validators contentType="base64">HEweMCAyMTQ3NDgzNjQ3HQ==</validators>
+                        <selectionValues>
+                          <option description="Не ограничено">2147483647</option>
+                        </selectionValues>
+                        <help>Количество записей должно быть ограничено пределом, иначе, таблица будет рассматриваться как &lt;i&gt;неправильная&lt;/i&gt;.</help>
+                        <defaultValue>2147483647</defaultValue>
+                      </field>
+                      <field description="Поля" name="fields" type="T">
+                        <help>Каждая строка в этом свойстве определяет поле таблицы данных.</help>
+                        <defaultValue>
+                          <table>
+                            <format maxRecords="2147483647" reorderable="true">
+                              <fields>
+                                <field hidden="true" name="oldname" type="S">
+                                  <defaultValue/>
+                                </field>
+                                <field description="Имя" keyfield="true" name="name" type="S">
+                                  <validators contentType="base64">HFIeXHcrXl7QmNC80Y8g0LzQvtC20LXRgiDRgdC+0LTQtdGA0LbQsNGC0Ywg0YLQvtC70YzQutC+INC70LDRgtC40L3RgdC60LjQtSDQsdGD0LrQstGLLCDRhtC40YTRgNGLINC4INGB0LjQvNCy0L7Qu9GLINC/0L7QtNGH0LXRgNC60LjQstCw0L3QuNGPHQ==</validators>
+                                  <help>Имя поля, которое используется для ссылок на него.</help>
+                                  <defaultValue/>
+                                </field>
+                                <field description="Тип" name="type" type="S">
+                                  <selectionValues>
+                                    <option description="Целочисленный">I</option>
+                                    <option description="Строковый">S</option>
+                                    <option description="Булевский">B</option>
+                                    <option description="Длинный целочисленный">L</option>
+                                    <option description="С плавающей запятой">F</option>
+                                    <option description="С плавающей запятой (64-бит)">E</option>
+                                    <option description="Дата">D</option>
+                                    <option description="Табличный">T</option>
+                                    <option description="Цвет">C</option>
+                                    <option description="Бинарный блок">A</option>
+                                  </selectionValues>
+                                  <help>Тип поля.</help>
+                                  <defaultValue>I</defaultValue>
+                                </field>
+                                <field description="Описание" name="description" nullable="true" type="S">
+                                  <validators contentType="base64">HFIeW15ccHtDbnRybH1dKl5e0J7Qv9C40YHQsNC90LjQtSDQvNC+0LbQtdGCINGB0L7QtNC10YDQttCw0YLRjCDRgtC+0LvRjNC60L4g0L/QtdGH0LDRgtC90YvQtSDRgdC40LzQstC+0LvRix0=</validators>
+                                  <help>Текстовое описание поля.</help>
+                                  <defaultValue>
+                                    <nullValue/>
+                                  </defaultValue>
+                                </field>
+                                <field description="По умолчанию" name="defaultValue" nullable="true" type="S">
+                                  <help>Значение поля по умолчанию. Вы можете его не указывать только если поле может содержать значения NULL.</help>
+                                  <defaultValue>
+                                    <nullValue/>
+                                  </defaultValue>
+                                </field>
+                                <field description="Неизменяемое" name="readonly" type="B">
+                                  <help>Флаг, указывающий на то, что значения в этом поле доступны только для чтения. Это относится к редактированию на уровне пользовательского интерфейса, а также к некоторым операциям на уровне модели данных.</help>
+                                  <defaultValue>0</defaultValue>
+                                </field>
+                                <field description="Может быть NULL" name="nullable" type="B">
+                                  <help>Флажок, указывающий, что поле может содержать значение NULL.</help>
+                                  <defaultValue>0</defaultValue>
+                                </field>
+                                <field description="Ключевое" name="key" type="B">
+                                  <help>Флаг, указывающий на то, что поле является частью уникального ID записи, который представляет собой уникальную комбинацию всех ключевых полей, определенных в формате таблицы. Любые объявленные ключевые поля обычно заставляют операцию интеллектуального копирования таблиц использовать специальный алгоритм копирования, который сопоставляет записи по их уникальным комбинациям ключевых полей, а не по номерам записей.</help>
+                                  <defaultValue>0</defaultValue>
+                                </field>
+                                <field description="Допустимые значения" name="selvals" type="T">
+                                  <help>Список значений, которые можно выбрать для поля через раскрывающееся меню. Для каждого значения должно быть определено описание. Описания отображаются при отображении таблицы пользователю, а значения доступны при ссылке на ячейку внутри платформы.</help>
+                                  <defaultValue>
+                                    <table>
+                                      <format maxRecords="2147483647" reorderable="true">
+                                        <fields>
+                                          <field description="Значение" keyfield="true" name="value" nullable="true" type="S">
+                                            <defaultValue>
+                                              <nullValue/>
+                                            </defaultValue>
+                                          </field>
+                                          <field description="Описание" name="description" type="S">
+                                            <defaultValue/>
+                                          </field>
+                                        </fields>
+                                        <validators contentType="base64">HEseHQ==</validators>
+                                      </format>
+                                    </table>
+                                  </defaultValue>
+                                </field>
+                                <field description="Расширяемые допустимые значения" name="extselvals" type="B">
+                                  <help>Флажок, указывающий, что поле может быть установлено на любое значение, включая те, которых нет в списке в значениях выборки.</help>
+                                  <defaultValue>0</defaultValue>
+                                </field>
+                                <field advanced="true" description="Скрытый" name="hidden" type="B">
+                                  <help>Настройка скрывает поле в пользовательском интерфейсе. Но оно остается доступным на уровне модели данных.</help>
+                                  <defaultValue>0</defaultValue>
+                                </field>
+                                <field advanced="true" description="Встроенное" name="inline" type="B">
+                                  <help>&lt;p&gt;Этот флажок имеет особые значения для разных полей:&lt;/p&gt;&lt;ul&gt;&lt;li&gt;Если флажок Встроенное установлен на поле типа Data Block, значение поля будет сохранено в отдельной таблице базы данных. Значение не будет изначально загружено, если сама таблица загружается из базы данных и отправляется в AggreGate Client или внешнее приложение. Однако значение Data Block будет содержать идентификатор блока данных, который можно использовать для запуска загрузки данных Data Block из базы данных сервера. Это подходит для больших бинарных значений, таких как изображение, звук и видеофайлы.&lt;/li&gt;&lt;li&gt;Если флажок Встроенное установлен на поле Цвет, значение поля будет использоваться для выделения записей таблицы, когда она просматривается/редактируется в Редакторе Таблиц Данных. Возможно совместить флажок Встраиваемый с флажком Скрытый, чтобы спрятать в таблице само поле Цвет.&lt;/li&gt;&lt;li&gt;Если флажок Встроенное установлен на поле Таблица данных, значение поля по умолчанию будет иметь тот же формат, что и таблица, которой принадлежат эти поля. Тем самым, это делает возможным создание таблиц с неограниченным числом вложений при помощи Редактора таблиц данных.&lt;/li&gt;&lt;/ul&gt;</help>
+                                  <defaultValue>0</defaultValue>
+                                </field>
+                                <field advanced="true" description="Зашифрованное" name="encrypted" type="B">
+                                  <help>Активирует шифрование значения поля на уровне базы данных.</help>
+                                  <defaultValue>0</defaultValue>
+                                </field>
+                                <field description="Справка" editor="textarea" name="help" nullable="true" type="S">
+                                  <validators contentType="base64">HFIeW15ccHtDbnRybH1dKl5e0J7Qv9C40YHQsNC90LjQtSDQvNC+0LbQtdGCINGB0L7QtNC10YDQttCw0YLRjCDRgtC+0LvRjNC60L4g0L/QtdGH0LDRgtC90YvQtSDRgdC40LzQstC+0LvRix0=</validators>
+                                  <help>Содержимое всплывающего окна, которое отображается пользователю при наведении курсора на поле.</help>
+                                  <defaultValue>
+                                    <nullValue/>
+                                  </defaultValue>
+                                </field>
+                                <field description="Редактор" extendableSelectionValues="true" name="editor" nullable="true" type="S">
+                                  <selectionValues>
+                                    <option description="По умолчанию">
+                                      <nullValue/>
+                                    </option>
+                                    <option description="Список">list</option>
+                                    <option description="Дата">date</option>
+                                    <option description="Время">time</option>
+                                    <option description="Дата/время">dateTime</option>
+                                    <option description="Индикатор">bar</option>
+                                    <option description="Байты">bytes</option>
+                                    <option description="Формат значения">formatString</option>
+                                    <option description="Экземпляр класса">instance</option>
+                                    <option description="Период времени">period</option>
+                                    <option description="Экземпляр внешнего класса">foreignInstance</option>
+                                    <option description="Выражение">expression</option>
+                                    <option description="Выбор функции">functionselector</option>
+                                    <option description="Пароль">password</option>
+                                    <option description="Текстовый редактор">text</option>
+                                    <option description="HTML">html</option>
+                                    <option description="Текстовая область">textarea</option>
+                                    <option description="Иерархический список">hierarchicalList</option>
+                                    <option description="Встроенная текстовая область">etextarea</option>
+                                    <option description="Контекст">context</option>
+                                    <option description="Маска контекстов">contextmask</option>
+                                    <option description="Шрифт">font</option>
+                                    <option description="IP адрес">ip</option>
+                                    <option description="Бокс">box</option>
+                                    <option description="Изображение">image</option>
+                                    <option description="Звук">sound</option>
+                                    <option description="Hex">hex</option>
+                                    <option description="Ссылка">reference</option>
+                                    <option description="Активатор">activator</option>
+                                    <option description="Редактор кода">code</option>
+                                    <option description="Счетчик">spinner</option>
+                                    <option description="Уровень события">eventLevel</option>
+                                    <option description="Временной диапазон">dateRange</option>
+                                    <option description="Вычисление">evaluation</option>
+                                  </selectionValues>
+                                  <help>Данный параметр определяет, как поле отображается и изменяется в пользовательском интерфейсе.</help>
+                                  <defaultValue>
+                                    <nullValue/>
+                                  </defaultValue>
+                                </field>
+                                <field description="Опции редактора" name="editorOptions" nullable="true" type="T">
+                                  <help>Опции редактора/отрисовщика, позволяющие настраивать отрисовку значений поля в пользовательском интерфейсе.</help>
+                                  <defaultValue>
+                                    <nullValue/>
+                                  </defaultValue>
+                                </field>
+                                <field description="Валидаторы" name="validators" nullable="true" type="T">
+                                  <help>Список валидаторов, используемых для проверки, является ли значение подходящим для поля, также как опции для валидации. Платформа предоставляет несколько заранее сконфигурированных валидаторов, используемых внутренне системой для проверки пользовательского ввода.</help>
+                                  <defaultValue>
+                                    <table>
+                                      <format maxRecords="2147483647" reorderable="true">
+                                        <fields>
+                                          <field description="Тип" name="validator" nullable="true" type="S">
+                                            <selectionValues>
+                                              <option description="По умолчанию">
+                                                <nullValue/>
+                                              </option>
+                                              <option description="Валидатор идентификаторов">I</option>
+                                              <option description="Лимиты">L</option>
+                                              <option description="Не NULL">N</option>
+                                              <option description="Регулярное выражение">R</option>
+                                              <option description="Валидатор выражений">E</option>
+                                            </selectionValues>
+                                            <defaultValue>
+                                              <nullValue/>
+                                            </defaultValue>
+                                          </field>
+                                          <field description="Параметры" name="options" type="S">
+                                            <defaultValue/>
+                                          </field>
+                                        </fields>
+                                        <bindings>
+                                          <binding>
+                                            <reference>options#options</reference>
+                                            <expression>{validator} == &apos;E&apos; ? expressionEditorOptions(null) : &quot;&quot;</expression>
+                                          </binding>
+                                        </bindings>
+                                      </format>
+                                    </table>
+                                  </defaultValue>
+                                </field>
+                                <field description="Группа" name="group" nullable="true" type="S">
+                                  <help>Имя группы, к которой относится поле. Все поля из одной группы в пользовательском интерфейсе показываются вместе.</help>
+                                  <defaultValue>
+                                    <nullValue/>
+                                  </defaultValue>
+                                </field>
+                              </fields>
+                              <bindings>
+                                <binding>
+                                  <reference>editorOptions</reference>
+                                  <expression>callFunction(&quot;utilities&quot;, &quot;editorOptions&quot;, {type}, {editor}, {editorOptions})</expression>
+                                </binding>
+                                <binding>
+                                  <reference>editor#choices</reference>
+                                  <expression>{utilities:editors(&apos;{type}&apos;)}</expression>
+                                </binding>
+                              </bindings>
+                              <validators contentType="base64">HEseHQ==</validators>
+                            </format>
+                          </table>
+                        </defaultValue>
+                      </field>
+                      <field description="Сортировка разрешена" name="reorderable" type="B">
+                        <help>Флажок, указывающий, что записи в таблице могут быть переставлены местами (перестроены) во время обработки таблицы.</help>
+                        <defaultValue>1</defaultValue>
+                      </field>
+                      <field description="Запрещено изменение количества записей" name="unresizable" type="B">
+                        <help>Этот флаг указывает, что пользователи не могут добавлять или удалять строки при редактировании таблицы.</help>
+                        <defaultValue>0</defaultValue>
+                      </field>
+                      <field description="Привязки" name="bindings" type="T">
+                        <help>Список привязок данных, определяющих как изменяются значения в таблице при изменении ячеек таблицы или переменных среды во время обработки таблицы.</help>
+                        <defaultValue>
+                          <table>
+                            <format maxRecords="2147483647" reorderable="true">
+                              <fields>
+                                <field description="Цель" name="target" type="S">
+                                  <validators contentType="base64">HEweMSAyMTQ3NDgzNjQ3HQ==</validators>
+                                  <help>Поле &lt;i&gt;Цель&lt;/i&gt; для привязки имеет следующий синтаксис: &lt;b&gt;variable$field[row]#property&lt;/b&gt;. Все элементы привязки являются необязательными, за исключением field. Этот элемент указывает поле в таблице, к которому должны быть применены изменения.</help>
+                                  <defaultValue/>
+                                </field>
+                                <field description="Выражение" editor="expression" name="expression" type="S">
+                                  <editorOptions contentType="base64">HEYeHBxjb250ZXh0HRxTHRxGHk4dHEEeGh0cRB7QmtC+0L3RgtC10LrRgdGCINC/0L4g0YPQvNC+0LvRh9Cw0L3QuNGOHR0cHHRhYmxlHRxUHRxGHk4dHEEeGh0cRB7QotCw0LHQu9C40YbQsCDQv9C+INGD0LzQvtC70YfQsNC90LjRjh0dHBxyZWZlcmVuY2VzHRxUHRxGHk4dHEEeHEYeHBxyZWZlcmVuY2UdHFMdHEEeHRxEHtCh0YHRi9C70LrQsB0dHBxkZXNjcmlwdGlvbh0cUx0cQR4dHEQe0J7Qv9C40YHQsNC90LjQtR0dHR0cRB7QodGB0YvQu9C60LgdHRwcZXhwZWN0ZWRSZXN1bHQdHFMdHEYeTh0cQR4aHRxEHtCS0L7Qt9Cy0YDQsNGJ0LDQtdC80L7QtSDQt9C90LDRh9C10L3QuNC1HR0cHHBlcm1pc3Npb25zRGVzY3JpcHRpb24dHFMdHEYeTh0cQR4aHRxEHtCf0YDQsNCy0LAg0LTQvtGB0YLRg9C/0LAdHRwcY29udGV4dERlc2NyaXB0aW9uHRxTHRxGHk4dHEEeGh0cRB7QntC/0LjRgdCw0L3QuNC1INC60L7QvdGC0LXQutGB0YLQsCDQv9C+INGD0LzQvtC70YfQsNC90LjRjh0dHBx0YWJsZURlc2NyaXB0aW9uHRxTHRxGHk4dHEEeGh0cRB7QntC/0LjRgdCw0L3QuNC1INGC0LDQsdC70LjRhtGLINC/0L4g0YPQvNC+0LvRh9Cw0L3QuNGOHR0cHHJvd0Rlc2NyaXB0aW9uHRxTHRxGHk4dHEEeGh0cRB7QntC/0LjRgdCw0L3QuNC1INGA0Y/QtNCwINC/0L4g0YPQvNC+0LvRh9Cw0L3QuNGOHR0cHHR5cGUdHEkdHEYeSB0cQR4wHRxEHtCi0LjQvx0cUx4c0J7QsdGJ0LjQuR4wHRzQo9GB0LvQvtCy0LjQtR4xHR0dHBxlbnZpcm9ubWVudFZhcmlhYmxlcx0cVB0cRh5OHRxBHhxGHhwcdmFyaWFibGUdHFMdHEEeHRxEHtCf0LXRgNC10LzQtdC90L3QsNGPHR0cHGRlc2NyaXB0aW9uHRxTHRxBHh0cRB7QntC/0LjRgdCw0L3QuNC1HR0dHRxEHtCf0LXRgNC10LzQtdC90L3Ri9C1INC+0LrRgNGD0LbQtdC90LjRjx0dHE0eMR0cWB4xHR0cUh4cGh0cGh0cGh0cT2JqZWN0HRwaHRwaHRzQotC10LrRg9GJ0LDRjyDRgtCw0LHQu9C40YbQsCwg0YIuINC1LiDRgtCw0LHQu9C40YbQsCwg0LIg0LrQvtGC0L7RgNC+0Lkg0L7QsdGA0LDQsdCw0YLRi9Cy0LDRjtGC0YHRjyDQv9GA0LjQstGP0LfQutC4Lh0c0KLQtdC60YPRidCw0Y8g0L7QsdGA0LDQsdCw0YLRi9Cy0LDQtdC80LDRjyDRgdGC0YDQvtC60LAg0YLQsNCx0LvQuNGG0Ysg0L/QviDRg9C80L7Qu9GH0LDQvdC40Y4uHRwwHRwaHR0=</editorOptions>
+                                  <validators contentType="base64">HEweMSAyMTQ3NDgzNjQ3HQ==</validators>
+                                  <help>Выражение привязки может содержать только стандартные ссылки. Если ссылка указывает на ячейку в редактируемой таблице, она разрешиться в значение, содержащееся в ячейке на данный момент (которая может быть изменена пользователем, или в неё может быть записано другое значение  другой привязкой). Во всех других случаях значение будет взято из контекста сервера, как указано в разделе стандартные ссылки.</help>
+                                  <defaultValue/>
+                                </field>
+                              </fields>
+                            </format>
+                          </table>
+                        </defaultValue>
+                      </field>
+                      <field advanced="true" description="Закодированный" editor="textarea" name="encoded" readonly="true" type="S">
+                        <help>Закодированный формат таблицы</help>
+                        <defaultValue/>
+                      </field>
+                      <field description="Выражение именования" editor="expression" name="namingExpression" nullable="true" type="S">
+                        <editorOptions contentType="base64">HEYeHBxjb250ZXh0HRxTHRxGHk4dHEEeGh0cRB7QmtC+0L3RgtC10LrRgdGCINC/0L4g0YPQvNC+0LvRh9Cw0L3QuNGOHR0cHHRhYmxlHRxUHRxGHk4dHEEeGh0cRB7QotCw0LHQu9C40YbQsCDQv9C+INGD0LzQvtC70YfQsNC90LjRjh0dHBxyZWZlcmVuY2VzHRxUHRxGHk4dHEEeHEYeHBxyZWZlcmVuY2UdHFMdHEEeHRxEHtCh0YHRi9C70LrQsB0dHBxkZXNjcmlwdGlvbh0cUx0cQR4dHEQe0J7Qv9C40YHQsNC90LjQtR0dHR0cRB7QodGB0YvQu9C60LgdHRwcZXhwZWN0ZWRSZXN1bHQdHFMdHEYeTh0cQR4aHRxEHtCS0L7Qt9Cy0YDQsNGJ0LDQtdC80L7QtSDQt9C90LDRh9C10L3QuNC1HR0cHHBlcm1pc3Npb25zRGVzY3JpcHRpb24dHFMdHEYeTh0cQR4aHRxEHtCf0YDQsNCy0LAg0LTQvtGB0YLRg9C/0LAdHRwcY29udGV4dERlc2NyaXB0aW9uHRxTHRxGHk4dHEEeGh0cRB7QntC/0LjRgdCw0L3QuNC1INC60L7QvdGC0LXQutGB0YLQsCDQv9C+INGD0LzQvtC70YfQsNC90LjRjh0dHBx0YWJsZURlc2NyaXB0aW9uHRxTHRxGHk4dHEEeGh0cRB7QntC/0LjRgdCw0L3QuNC1INGC0LDQsdC70LjRhtGLINC/0L4g0YPQvNC+0LvRh9Cw0L3QuNGOHR0cHHJvd0Rlc2NyaXB0aW9uHRxTHRxGHk4dHEEeGh0cRB7QntC/0LjRgdCw0L3QuNC1INGA0Y/QtNCwINC/0L4g0YPQvNC+0LvRh9Cw0L3QuNGOHR0cHHR5cGUdHEkdHEYeSB0cQR4wHRxEHtCi0LjQvx0cUx4c0J7QsdGJ0LjQuR4wHRzQo9GB0LvQvtCy0LjQtR4xHR0dHBxlbnZpcm9ubWVudFZhcmlhYmxlcx0cVB0cRh5OHRxBHhxGHhwcdmFyaWFibGUdHFMdHEEeHRxEHtCf0LXRgNC10LzQtdC90L3QsNGPHR0cHGRlc2NyaXB0aW9uHRxTHRxBHh0cRB7QntC/0LjRgdCw0L3QuNC1HR0dHRxEHtCf0LXRgNC10LzQtdC90L3Ri9C1INC+0LrRgNGD0LbQtdC90LjRjx0dHE0eMR0cWB4xHR0cUh4cGh0cGh0cGh0cU3RyaW5nHRwaHRwaHRzQotCw0LHQu9C40YbQsCwg0YLQtdC60YHRgtC+0LLQvtC1INC+0L/QuNGB0LDQvdC40LUg0LrQvtGC0L7RgNC+0Lkg0LLRi9GH0LjRgdC70Y/QtdGC0YHRjy4dHBodHDAdHBodHQ==</editorOptions>
+                        <help>Выражение, определяющее как будет представлена таблица для пользователей в интерфейсе. Он должен возвращать строку, которая будет использоваться в качестве описания таблицы.</help>
+                        <defaultValue>
+                          <nullValue/>
+                        </defaultValue>
+                      </field>
+                    </fields>
+                    <validators contentType="base64">HEUeZTIxcGJsSmxZMjl5WkhOOUlEdzlJSHR0WVhoU1pXTnZjbVJ6ZlNBL0lHNTFiR3dnT2lBbjc3Kzk3Nys5NzcrOTc3Kzk3Nys5NzcrOTc3Kzk3Nys5NzcrOTc3Kzk3Nys5NzcrOUlPKy92ZSsvdmUrL3ZlKy92ZSsvdmUrL3ZlKy92ZSsvdmUrL3ZlKy92U0R2djczdnY3M3Z2NzN2djczdnY3M3Z2NzN2djcwZzc3Kzk3Nys5SU8rL3ZlKy92ZSsvdmUrL3ZlKy92U0R2djczdnY3M3Z2NzN2djcwZzc3Kzk3Nys5NzcrOTc3Kzk3Nys5NzcrOUxDRHZ2NzN2djczdnY3MGc3Nys5NzcrOTc3Kzk3Nys5NzcrOTc3Kzk3Nys5NzcrOTc3Kzk3Nys5NzcrOUp3PT0d</validators>
+                  </format>
+                  <records>
+                    <record/>
+                  </records>
+                </table>
+              </defaultValue>
+            </field>
+            <field description="Выходной формат" name="outputformat" type="T">
+              <help>Данное поле используется для определения формата вывода функции.</help>
+              <defaultValue>
+                <table>
+                  <format maxRecords="1" minRecords="1" namingExpression="print({fields}, &apos;{name}&apos;, &apos;, &apos;)">
+                    <fields>
+                      <field description="Минимальное количество записей" name="minRecords" type="I">
+                        <validators contentType="base64">HEweMCAyMTQ3NDgzNjQ3HQ==</validators>
+                        <help>Количество записей должно быть ограничено пределом, иначе, таблица будет рассматриваться как &lt;i&gt;неправильная&lt;/i&gt;.</help>
+                        <defaultValue>0</defaultValue>
+                      </field>
+                      <field description="Максимальное количество записей" extendableSelectionValues="true" name="maxRecords" type="I">
+                        <validators contentType="base64">HEweMCAyMTQ3NDgzNjQ3HQ==</validators>
+                        <selectionValues>
+                          <option description="Не ограничено">2147483647</option>
+                        </selectionValues>
+                        <help>Количество записей должно быть ограничено пределом, иначе, таблица будет рассматриваться как &lt;i&gt;неправильная&lt;/i&gt;.</help>
+                        <defaultValue>2147483647</defaultValue>
+                      </field>
+                      <field description="Поля" name="fields" type="T">
+                        <help>Каждая строка в этом свойстве определяет поле таблицы данных.</help>
+                        <defaultValue>
+                          <table>
+                            <format maxRecords="2147483647" reorderable="true">
+                              <fields>
+                                <field hidden="true" name="oldname" type="S">
+                                  <defaultValue/>
+                                </field>
+                                <field description="Имя" keyfield="true" name="name" type="S">
+                                  <validators contentType="base64">HFIeXHcrXl7QmNC80Y8g0LzQvtC20LXRgiDRgdC+0LTQtdGA0LbQsNGC0Ywg0YLQvtC70YzQutC+INC70LDRgtC40L3RgdC60LjQtSDQsdGD0LrQstGLLCDRhtC40YTRgNGLINC4INGB0LjQvNCy0L7Qu9GLINC/0L7QtNGH0LXRgNC60LjQstCw0L3QuNGPHQ==</validators>
+                                  <help>Имя поля, которое используется для ссылок на него.</help>
+                                  <defaultValue/>
+                                </field>
+                                <field description="Тип" name="type" type="S">
+                                  <selectionValues>
+                                    <option description="Целочисленный">I</option>
+                                    <option description="Строковый">S</option>
+                                    <option description="Булевский">B</option>
+                                    <option description="Длинный целочисленный">L</option>
+                                    <option description="С плавающей запятой">F</option>
+                                    <option description="С плавающей запятой (64-бит)">E</option>
+                                    <option description="Дата">D</option>
+                                    <option description="Табличный">T</option>
+                                    <option description="Цвет">C</option>
+                                    <option description="Бинарный блок">A</option>
+                                  </selectionValues>
+                                  <help>Тип поля.</help>
+                                  <defaultValue>I</defaultValue>
+                                </field>
+                                <field description="Описание" name="description" nullable="true" type="S">
+                                  <validators contentType="base64">HFIeW15ccHtDbnRybH1dKl5e0J7Qv9C40YHQsNC90LjQtSDQvNC+0LbQtdGCINGB0L7QtNC10YDQttCw0YLRjCDRgtC+0LvRjNC60L4g0L/QtdGH0LDRgtC90YvQtSDRgdC40LzQstC+0LvRix0=</validators>
+                                  <help>Текстовое описание поля.</help>
+                                  <defaultValue>
+                                    <nullValue/>
+                                  </defaultValue>
+                                </field>
+                                <field description="По умолчанию" name="defaultValue" nullable="true" type="S">
+                                  <help>Значение поля по умолчанию. Вы можете его не указывать только если поле может содержать значения NULL.</help>
+                                  <defaultValue>
+                                    <nullValue/>
+                                  </defaultValue>
+                                </field>
+                                <field description="Неизменяемое" name="readonly" type="B">
+                                  <help>Флаг, указывающий на то, что значения в этом поле доступны только для чтения. Это относится к редактированию на уровне пользовательского интерфейса, а также к некоторым операциям на уровне модели данных.</help>
+                                  <defaultValue>0</defaultValue>
+                                </field>
+                                <field description="Может быть NULL" name="nullable" type="B">
+                                  <help>Флажок, указывающий, что поле может содержать значение NULL.</help>
+                                  <defaultValue>0</defaultValue>
+                                </field>
+                                <field description="Ключевое" name="key" type="B">
+                                  <help>Флаг, указывающий на то, что поле является частью уникального ID записи, который представляет собой уникальную комбинацию всех ключевых полей, определенных в формате таблицы. Любые объявленные ключевые поля обычно заставляют операцию интеллектуального копирования таблиц использовать специальный алгоритм копирования, который сопоставляет записи по их уникальным комбинациям ключевых полей, а не по номерам записей.</help>
+                                  <defaultValue>0</defaultValue>
+                                </field>
+                                <field description="Допустимые значения" name="selvals" type="T">
+                                  <help>Список значений, которые можно выбрать для поля через раскрывающееся меню. Для каждого значения должно быть определено описание. Описания отображаются при отображении таблицы пользователю, а значения доступны при ссылке на ячейку внутри платформы.</help>
+                                  <defaultValue>
+                                    <table>
+                                      <format maxRecords="2147483647" reorderable="true">
+                                        <fields>
+                                          <field description="Значение" keyfield="true" name="value" nullable="true" type="S">
+                                            <defaultValue>
+                                              <nullValue/>
+                                            </defaultValue>
+                                          </field>
+                                          <field description="Описание" name="description" type="S">
+                                            <defaultValue/>
+                                          </field>
+                                        </fields>
+                                        <validators contentType="base64">HEseHQ==</validators>
+                                      </format>
+                                    </table>
+                                  </defaultValue>
+                                </field>
+                                <field description="Расширяемые допустимые значения" name="extselvals" type="B">
+                                  <help>Флажок, указывающий, что поле может быть установлено на любое значение, включая те, которых нет в списке в значениях выборки.</help>
+                                  <defaultValue>0</defaultValue>
+                                </field>
+                                <field advanced="true" description="Скрытый" name="hidden" type="B">
+                                  <help>Настройка скрывает поле в пользовательском интерфейсе. Но оно остается доступным на уровне модели данных.</help>
+                                  <defaultValue>0</defaultValue>
+                                </field>
+                                <field advanced="true" description="Встроенное" name="inline" type="B">
+                                  <help>&lt;p&gt;Этот флажок имеет особые значения для разных полей:&lt;/p&gt;&lt;ul&gt;&lt;li&gt;Если флажок Встроенное установлен на поле типа Data Block, значение поля будет сохранено в отдельной таблице базы данных. Значение не будет изначально загружено, если сама таблица загружается из базы данных и отправляется в AggreGate Client или внешнее приложение. Однако значение Data Block будет содержать идентификатор блока данных, который можно использовать для запуска загрузки данных Data Block из базы данных сервера. Это подходит для больших бинарных значений, таких как изображение, звук и видеофайлы.&lt;/li&gt;&lt;li&gt;Если флажок Встроенное установлен на поле Цвет, значение поля будет использоваться для выделения записей таблицы, когда она просматривается/редактируется в Редакторе Таблиц Данных. Возможно совместить флажок Встраиваемый с флажком Скрытый, чтобы спрятать в таблице само поле Цвет.&lt;/li&gt;&lt;li&gt;Если флажок Встроенное установлен на поле Таблица данных, значение поля по умолчанию будет иметь тот же формат, что и таблица, которой принадлежат эти поля. Тем самым, это делает возможным создание таблиц с неограниченным числом вложений при помощи Редактора таблиц данных.&lt;/li&gt;&lt;/ul&gt;</help>
+                                  <defaultValue>0</defaultValue>
+                                </field>
+                                <field advanced="true" description="Зашифрованное" name="encrypted" type="B">
+                                  <help>Активирует шифрование значения поля на уровне базы данных.</help>
+                                  <defaultValue>0</defaultValue>
+                                </field>
+                                <field description="Справка" editor="textarea" name="help" nullable="true" type="S">
+                                  <validators contentType="base64">HFIeW15ccHtDbnRybH1dKl5e0J7Qv9C40YHQsNC90LjQtSDQvNC+0LbQtdGCINGB0L7QtNC10YDQttCw0YLRjCDRgtC+0LvRjNC60L4g0L/QtdGH0LDRgtC90YvQtSDRgdC40LzQstC+0LvRix0=</validators>
+                                  <help>Содержимое всплывающего окна, которое отображается пользователю при наведении курсора на поле.</help>
+                                  <defaultValue>
+                                    <nullValue/>
+                                  </defaultValue>
+                                </field>
+                                <field description="Редактор" extendableSelectionValues="true" name="editor" nullable="true" type="S">
+                                  <selectionValues>
+                                    <option description="По умолчанию">
+                                      <nullValue/>
+                                    </option>
+                                    <option description="Список">list</option>
+                                    <option description="Дата">date</option>
+                                    <option description="Время">time</option>
+                                    <option description="Дата/время">dateTime</option>
+                                    <option description="Индикатор">bar</option>
+                                    <option description="Байты">bytes</option>
+                                    <option description="Формат значения">formatString</option>
+                                    <option description="Экземпляр класса">instance</option>
+                                    <option description="Период времени">period</option>
+                                    <option description="Экземпляр внешнего класса">foreignInstance</option>
+                                    <option description="Выражение">expression</option>
+                                    <option description="Выбор функции">functionselector</option>
+                                    <option description="Пароль">password</option>
+                                    <option description="Текстовый редактор">text</option>
+                                    <option description="HTML">html</option>
+                                    <option description="Текстовая область">textarea</option>
+                                    <option description="Иерархический список">hierarchicalList</option>
+                                    <option description="Встроенная текстовая область">etextarea</option>
+                                    <option description="Контекст">context</option>
+                                    <option description="Маска контекстов">contextmask</option>
+                                    <option description="Шрифт">font</option>
+                                    <option description="IP адрес">ip</option>
+                                    <option description="Бокс">box</option>
+                                    <option description="Изображение">image</option>
+                                    <option description="Звук">sound</option>
+                                    <option description="Hex">hex</option>
+                                    <option description="Ссылка">reference</option>
+                                    <option description="Активатор">activator</option>
+                                    <option description="Редактор кода">code</option>
+                                    <option description="Счетчик">spinner</option>
+                                    <option description="Уровень события">eventLevel</option>
+                                    <option description="Временной диапазон">dateRange</option>
+                                    <option description="Вычисление">evaluation</option>
+                                  </selectionValues>
+                                  <help>Данный параметр определяет, как поле отображается и изменяется в пользовательском интерфейсе.</help>
+                                  <defaultValue>
+                                    <nullValue/>
+                                  </defaultValue>
+                                </field>
+                                <field description="Опции редактора" name="editorOptions" nullable="true" type="T">
+                                  <help>Опции редактора/отрисовщика, позволяющие настраивать отрисовку значений поля в пользовательском интерфейсе.</help>
+                                  <defaultValue>
+                                    <nullValue/>
+                                  </defaultValue>
+                                </field>
+                                <field description="Валидаторы" name="validators" nullable="true" type="T">
+                                  <help>Список валидаторов, используемых для проверки, является ли значение подходящим для поля, также как опции для валидации. Платформа предоставляет несколько заранее сконфигурированных валидаторов, используемых внутренне системой для проверки пользовательского ввода.</help>
+                                  <defaultValue>
+                                    <table>
+                                      <format maxRecords="2147483647" reorderable="true">
+                                        <fields>
+                                          <field description="Тип" name="validator" nullable="true" type="S">
+                                            <selectionValues>
+                                              <option description="По умолчанию">
+                                                <nullValue/>
+                                              </option>
+                                              <option description="Валидатор идентификаторов">I</option>
+                                              <option description="Лимиты">L</option>
+                                              <option description="Не NULL">N</option>
+                                              <option description="Регулярное выражение">R</option>
+                                              <option description="Валидатор выражений">E</option>
+                                            </selectionValues>
+                                            <defaultValue>
+                                              <nullValue/>
+                                            </defaultValue>
+                                          </field>
+                                          <field description="Параметры" name="options" type="S">
+                                            <defaultValue/>
+                                          </field>
+                                        </fields>
+                                        <bindings>
+                                          <binding>
+                                            <reference>options#options</reference>
+                                            <expression>{validator} == &apos;E&apos; ? expressionEditorOptions(null) : &quot;&quot;</expression>
+                                          </binding>
+                                        </bindings>
+                                      </format>
+                                    </table>
+                                  </defaultValue>
+                                </field>
+                                <field description="Группа" name="group" nullable="true" type="S">
+                                  <help>Имя группы, к которой относится поле. Все поля из одной группы в пользовательском интерфейсе показываются вместе.</help>
+                                  <defaultValue>
+                                    <nullValue/>
+                                  </defaultValue>
+                                </field>
+                              </fields>
+                              <bindings>
+                                <binding>
+                                  <reference>editorOptions</reference>
+                                  <expression>callFunction(&quot;utilities&quot;, &quot;editorOptions&quot;, {type}, {editor}, {editorOptions})</expression>
+                                </binding>
+                                <binding>
+                                  <reference>editor#choices</reference>
+                                  <expression>{utilities:editors(&apos;{type}&apos;)}</expression>
+                                </binding>
+                              </bindings>
+                              <validators contentType="base64">HEseHQ==</validators>
+                            </format>
+                          </table>
+                        </defaultValue>
+                      </field>
+                      <field description="Сортировка разрешена" name="reorderable" type="B">
+                        <help>Флажок, указывающий, что записи в таблице могут быть переставлены местами (перестроены) во время обработки таблицы.</help>
+                        <defaultValue>1</defaultValue>
+                      </field>
+                      <field description="Запрещено изменение количества записей" name="unresizable" type="B">
+                        <help>Этот флаг указывает, что пользователи не могут добавлять или удалять строки при редактировании таблицы.</help>
+                        <defaultValue>0</defaultValue>
+                      </field>
+                      <field description="Привязки" name="bindings" type="T">
+                        <help>Список привязок данных, определяющих как изменяются значения в таблице при изменении ячеек таблицы или переменных среды во время обработки таблицы.</help>
+                        <defaultValue>
+                          <table>
+                            <format maxRecords="2147483647" reorderable="true">
+                              <fields>
+                                <field description="Цель" name="target" type="S">
+                                  <validators contentType="base64">HEweMSAyMTQ3NDgzNjQ3HQ==</validators>
+                                  <help>Поле &lt;i&gt;Цель&lt;/i&gt; для привязки имеет следующий синтаксис: &lt;b&gt;variable$field[row]#property&lt;/b&gt;. Все элементы привязки являются необязательными, за исключением field. Этот элемент указывает поле в таблице, к которому должны быть применены изменения.</help>
+                                  <defaultValue/>
+                                </field>
+                                <field description="Выражение" editor="expression" name="expression" type="S">
+                                  <editorOptions contentType="base64">HEYeHBxjb250ZXh0HRxTHRxGHk4dHEEeGh0cRB7QmtC+0L3RgtC10LrRgdGCINC/0L4g0YPQvNC+0LvRh9Cw0L3QuNGOHR0cHHRhYmxlHRxUHRxGHk4dHEEeGh0cRB7QotCw0LHQu9C40YbQsCDQv9C+INGD0LzQvtC70YfQsNC90LjRjh0dHBxyZWZlcmVuY2VzHRxUHRxGHk4dHEEeHEYeHBxyZWZlcmVuY2UdHFMdHEEeHRxEHtCh0YHRi9C70LrQsB0dHBxkZXNjcmlwdGlvbh0cUx0cQR4dHEQe0J7Qv9C40YHQsNC90LjQtR0dHR0cRB7QodGB0YvQu9C60LgdHRwcZXhwZWN0ZWRSZXN1bHQdHFMdHEYeTh0cQR4aHRxEHtCS0L7Qt9Cy0YDQsNGJ0LDQtdC80L7QtSDQt9C90LDRh9C10L3QuNC1HR0cHHBlcm1pc3Npb25zRGVzY3JpcHRpb24dHFMdHEYeTh0cQR4aHRxEHtCf0YDQsNCy0LAg0LTQvtGB0YLRg9C/0LAdHRwcY29udGV4dERlc2NyaXB0aW9uHRxTHRxGHk4dHEEeGh0cRB7QntC/0LjRgdCw0L3QuNC1INC60L7QvdGC0LXQutGB0YLQsCDQv9C+INGD0LzQvtC70YfQsNC90LjRjh0dHBx0YWJsZURlc2NyaXB0aW9uHRxTHRxGHk4dHEEeGh0cRB7QntC/0LjRgdCw0L3QuNC1INGC0LDQsdC70LjRhtGLINC/0L4g0YPQvNC+0LvRh9Cw0L3QuNGOHR0cHHJvd0Rlc2NyaXB0aW9uHRxTHRxGHk4dHEEeGh0cRB7QntC/0LjRgdCw0L3QuNC1INGA0Y/QtNCwINC/0L4g0YPQvNC+0LvRh9Cw0L3QuNGOHR0cHHR5cGUdHEkdHEYeSB0cQR4wHRxEHtCi0LjQvx0cUx4c0J7QsdGJ0LjQuR4wHRzQo9GB0LvQvtCy0LjQtR4xHR0dHBxlbnZpcm9ubWVudFZhcmlhYmxlcx0cVB0cRh5OHRxBHhxGHhwcdmFyaWFibGUdHFMdHEEeHRxEHtCf0LXRgNC10LzQtdC90L3QsNGPHR0cHGRlc2NyaXB0aW9uHRxTHRxBHh0cRB7QntC/0LjRgdCw0L3QuNC1HR0dHRxEHtCf0LXRgNC10LzQtdC90L3Ri9C1INC+0LrRgNGD0LbQtdC90LjRjx0dHE0eMR0cWB4xHR0cUh4cGh0cGh0cGh0cT2JqZWN0HRwaHRwaHRzQotC10LrRg9GJ0LDRjyDRgtCw0LHQu9C40YbQsCwg0YIuINC1LiDRgtCw0LHQu9C40YbQsCwg0LIg0LrQvtGC0L7RgNC+0Lkg0L7QsdGA0LDQsdCw0YLRi9Cy0LDRjtGC0YHRjyDQv9GA0LjQstGP0LfQutC4Lh0c0KLQtdC60YPRidCw0Y8g0L7QsdGA0LDQsdCw0YLRi9Cy0LDQtdC80LDRjyDRgdGC0YDQvtC60LAg0YLQsNCx0LvQuNGG0Ysg0L/QviDRg9C80L7Qu9GH0LDQvdC40Y4uHRwwHRwaHR0=</editorOptions>
+                                  <validators contentType="base64">HEweMSAyMTQ3NDgzNjQ3HQ==</validators>
+                                  <help>Выражение привязки может содержать только стандартные ссылки. Если ссылка указывает на ячейку в редактируемой таблице, она разрешиться в значение, содержащееся в ячейке на данный момент (которая может быть изменена пользователем, или в неё может быть записано другое значение  другой привязкой). Во всех других случаях значение будет взято из контекста сервера, как указано в разделе стандартные ссылки.</help>
+                                  <defaultValue/>
+                                </field>
+                              </fields>
+                            </format>
+                          </table>
+                        </defaultValue>
+                      </field>
+                      <field advanced="true" description="Закодированный" editor="textarea" name="encoded" readonly="true" type="S">
+                        <help>Закодированный формат таблицы</help>
+                        <defaultValue/>
+                      </field>
+                      <field description="Выражение именования" editor="expression" name="namingExpression" nullable="true" type="S">
+                        <editorOptions contentType="base64">HEYeHBxjb250ZXh0HRxTHRxGHk4dHEEeGh0cRB7QmtC+0L3RgtC10LrRgdGCINC/0L4g0YPQvNC+0LvRh9Cw0L3QuNGOHR0cHHRhYmxlHRxUHRxGHk4dHEEeGh0cRB7QotCw0LHQu9C40YbQsCDQv9C+INGD0LzQvtC70YfQsNC90LjRjh0dHBxyZWZlcmVuY2VzHRxUHRxGHk4dHEEeHEYeHBxyZWZlcmVuY2UdHFMdHEEeHRxEHtCh0YHRi9C70LrQsB0dHBxkZXNjcmlwdGlvbh0cUx0cQR4dHEQe0J7Qv9C40YHQsNC90LjQtR0dHR0cRB7QodGB0YvQu9C60LgdHRwcZXhwZWN0ZWRSZXN1bHQdHFMdHEYeTh0cQR4aHRxEHtCS0L7Qt9Cy0YDQsNGJ0LDQtdC80L7QtSDQt9C90LDRh9C10L3QuNC1HR0cHHBlcm1pc3Npb25zRGVzY3JpcHRpb24dHFMdHEYeTh0cQR4aHRxEHtCf0YDQsNCy0LAg0LTQvtGB0YLRg9C/0LAdHRwcY29udGV4dERlc2NyaXB0aW9uHRxTHRxGHk4dHEEeGh0cRB7QntC/0LjRgdCw0L3QuNC1INC60L7QvdGC0LXQutGB0YLQsCDQv9C+INGD0LzQvtC70YfQsNC90LjRjh0dHBx0YWJsZURlc2NyaXB0aW9uHRxTHRxGHk4dHEEeGh0cRB7QntC/0LjRgdCw0L3QuNC1INGC0LDQsdC70LjRhtGLINC/0L4g0YPQvNC+0LvRh9Cw0L3QuNGOHR0cHHJvd0Rlc2NyaXB0aW9uHRxTHRxGHk4dHEEeGh0cRB7QntC/0LjRgdCw0L3QuNC1INGA0Y/QtNCwINC/0L4g0YPQvNC+0LvRh9Cw0L3QuNGOHR0cHHR5cGUdHEkdHEYeSB0cQR4wHRxEHtCi0LjQvx0cUx4c0J7QsdGJ0LjQuR4wHRzQo9GB0LvQvtCy0LjQtR4xHR0dHBxlbnZpcm9ubWVudFZhcmlhYmxlcx0cVB0cRh5OHRxBHhxGHhwcdmFyaWFibGUdHFMdHEEeHRxEHtCf0LXRgNC10LzQtdC90L3QsNGPHR0cHGRlc2NyaXB0aW9uHRxTHRxBHh0cRB7QntC/0LjRgdCw0L3QuNC1HR0dHRxEHtCf0LXRgNC10LzQtdC90L3Ri9C1INC+0LrRgNGD0LbQtdC90LjRjx0dHE0eMR0cWB4xHR0cUh4cGh0cGh0cGh0cU3RyaW5nHRwaHRwaHRzQotCw0LHQu9C40YbQsCwg0YLQtdC60YHRgtC+0LLQvtC1INC+0L/QuNGB0LDQvdC40LUg0LrQvtGC0L7RgNC+0Lkg0LLRi9GH0LjRgdC70Y/QtdGC0YHRjy4dHBodHDAdHBodHQ==</editorOptions>
+                        <help>Выражение, определяющее как будет представлена таблица для пользователей в интерфейсе. Он должен возвращать строку, которая будет использоваться в качестве описания таблицы.</help>
+                        <defaultValue>
+                          <nullValue/>
+                        </defaultValue>
+                      </field>
+                    </fields>
+                    <validators contentType="base64">HEUeZTIxcGJsSmxZMjl5WkhOOUlEdzlJSHR0WVhoU1pXTnZjbVJ6ZlNBL0lHNTFiR3dnT2lBbjc3Kzk3Nys5NzcrOTc3Kzk3Nys5NzcrOTc3Kzk3Nys5NzcrOTc3Kzk3Nys5NzcrOUlPKy92ZSsvdmUrL3ZlKy92ZSsvdmUrL3ZlKy92ZSsvdmUrL3ZlKy92U0R2djczdnY3M3Z2NzN2djczdnY3M3Z2NzN2djcwZzc3Kzk3Nys5SU8rL3ZlKy92ZSsvdmUrL3ZlKy92U0R2djczdnY3M3Z2NzN2djcwZzc3Kzk3Nys5NzcrOTc3Kzk3Nys5NzcrOUxDRHZ2NzN2djczdnY3MGc3Nys5NzcrOTc3Kzk3Nys5NzcrOTc3Kzk3Nys5NzcrOTc3Kzk3Nys5NzcrOUp3PT0d</validators>
+                  </format>
+                  <records>
+                    <record/>
+                  </records>
+                </table>
+              </defaultValue>
+            </field>
+            <field description="Справка" name="help" nullable="true" type="S">
+              <help>Данное поле используется для задания подробного описания функции.</help>
+              <defaultValue>
+                <nullValue/>
+              </defaultValue>
+            </field>
+            <field description="Группа" name="group" nullable="true" type="S">
+              <help>Данное поле определяет к какой группе относится текущая функция. Может быть NULL, если функция не входит в какую-либо группу.</help>
+              <defaultValue>
+                <nullValue/>
+              </defaultValue>
+            </field>
+            <field description="Тип" name="type" type="I">
+              <selectionValues>
+                <option description="Код на Java">0</option>
+                <option description="Выражение">1</option>
+              </selectionValues>
+              <help>Данное поле определяет тип реализации функции.</help>
+              <defaultValue>1</defaultValue>
+            </field>
+            <field description="Реализация" editor="code" name="implementation" type="S">
+              <editorOptions>java</editorOptions>
+              <help>Данное поле доступно, если в поле &apos;Тип&apos; выбрано &apos;Код Java&apos;. Исходный код Java класса реализует тело функции, т.е. делает то, что должна делать функция.</help>
+              <defaultValue>import com.tibbo.aggregate.common.context.*;
+import com.tibbo.aggregate.common.datatable.*;
+import com.tibbo.aggregate.common.server.*;
+
+import com.tibbo.linkserver.*;
+import com.tibbo.linkserver.context.*;
+
+public class %ScriptClassNamePattern% implements FunctionImplementation
+{
+  public DataTable execute(Context con, FunctionDefinition def, CallerController caller, RequestController request, DataTable parameters) throws ContextException
+  {
+    return null;
+  }
+}
+</defaultValue>
+            </field>
+            <field description="Выражение" editor="expression" name="expression" type="S">
+              <editorOptions contentType="base64">HEYeHBxjb250ZXh0HRxTHRxGHk4dHEEeGh0cRB7QmtC+0L3RgtC10LrRgdGCINC/0L4g0YPQvNC+0LvRh9Cw0L3QuNGOHR0cHHRhYmxlHRxUHRxGHk4dHEEeGh0cRB7QotCw0LHQu9C40YbQsCDQv9C+INGD0LzQvtC70YfQsNC90LjRjh0dHBxyZWZlcmVuY2VzHRxUHRxGHk4dHEEeHEYeHBxyZWZlcmVuY2UdHFMdHEEeHRxEHtCh0YHRi9C70LrQsB0dHBxkZXNjcmlwdGlvbh0cUx0cQR4dHEQe0J7Qv9C40YHQsNC90LjQtR0dHR0cRB7QodGB0YvQu9C60LgdHRwcZXhwZWN0ZWRSZXN1bHQdHFMdHEYeTh0cQR4aHRxEHtCS0L7Qt9Cy0YDQsNGJ0LDQtdC80L7QtSDQt9C90LDRh9C10L3QuNC1HR0cHHBlcm1pc3Npb25zRGVzY3JpcHRpb24dHFMdHEYeTh0cQR4aHRxEHtCf0YDQsNCy0LAg0LTQvtGB0YLRg9C/0LAdHRwcY29udGV4dERlc2NyaXB0aW9uHRxTHRxGHk4dHEEeGh0cRB7QntC/0LjRgdCw0L3QuNC1INC60L7QvdGC0LXQutGB0YLQsCDQv9C+INGD0LzQvtC70YfQsNC90LjRjh0dHBx0YWJsZURlc2NyaXB0aW9uHRxTHRxGHk4dHEEeGh0cRB7QntC/0LjRgdCw0L3QuNC1INGC0LDQsdC70LjRhtGLINC/0L4g0YPQvNC+0LvRh9Cw0L3QuNGOHR0cHHJvd0Rlc2NyaXB0aW9uHRxTHRxGHk4dHEEeGh0cRB7QntC/0LjRgdCw0L3QuNC1INGA0Y/QtNCwINC/0L4g0YPQvNC+0LvRh9Cw0L3QuNGOHR0cHHR5cGUdHEkdHEYeSB0cQR4wHRxEHtCi0LjQvx0cUx4c0J7QsdGJ0LjQuR4wHRzQo9GB0LvQvtCy0LjQtR4xHR0dHBxlbnZpcm9ubWVudFZhcmlhYmxlcx0cVB0cRh5OHRxBHhxGHhwcdmFyaWFibGUdHFMdHEEeHRxEHtCf0LXRgNC10LzQtdC90L3QsNGPHR0cHGRlc2NyaXB0aW9uHRxTHRxBHh0cRB7QntC/0LjRgdCw0L3QuNC1HR0dHRxEHtCf0LXRgNC10LzQtdC90L3Ri9C1INC+0LrRgNGD0LbQtdC90LjRjx0dHE0eMR0cWB4xHR0cUh4cGh0cGh0cGh0cRGF0YVRhYmxlHRzQn9GA0LDQstCwINC30LDQu9C+0LPQuNC90LXQvdC90L7Qs9C+INC/0L7Qu9GM0LfQvtCy0LDRgtC10LvRjy4dHNCi0LXQutGD0YnQuNC5INC60L7QvdGC0LXQutGB0YIg0LjQvdGB0YLRgNGD0LzQtdC90YLQsNC70YzQvdC+0Lkg0L/QsNC90LXQu9C4Lh0c0KLQsNCx0LvQuNGG0LAg0LLRhdC+0LTQvdGL0YUg0LTQsNC90L3Ri9GFINGE0YPQvdC60YbQuNC4INC60L7QvNC/0L7QvdC10L3RgtCwINC/0L7Qu9GM0LfQvtCy0LDRgtC10LvRjNGB0LrQvtCz0L4g0LjQvdGC0LXRgNGE0LXQudGB0LAuHRwaHRwwHRwaHR0=</editorOptions>
+              <help>Данное поле доступно, если в поле &apos;Тип&apos; выбрано &apos;Выражение&apos;. Выражение будет вычислено в процессе исполнения функции.</help>
+              <defaultValue/>
+            </field>
+            <field advanced="true" description="Многопоточный" name="concurrent" type="B">
+              <help>Определяет возможность одновременного выполнения нескольких вызовов этой функции.</help>
+              <defaultValue>1</defaultValue>
+            </field>
+          </fields>
+          <bindings>
+            <binding>
+              <reference>implementation#enabled</reference>
+              <expression>{type} == 0</expression>
+            </binding>
+            <binding>
+              <reference>expression#enabled</reference>
+              <expression>{type} == 1</expression>
+            </binding>
+          </bindings>
+          <validators contentType="base64">HEseHQ==</validators>
+        </format>
+      </entry>
+      <entry>
+        <int>6</int>
+        <format maxRecords="2147483647" reorderable="true">
+          <fields>
+            <field description="Имя" keyfield="true" name="name" type="S">
+              <validators contentType="base64">HEweMSA1MB0cUh5cdyteXtCY0LzRjyDQvNC+0LbQtdGCINGB0L7QtNC10YDQttCw0YLRjCDRgtC+0LvRjNC60L4g0LvQsNGC0LjQvdGB0LrQuNC1INCx0YPQutCy0YssINGG0LjRhNGA0Ysg0Lgg0YHQuNC80LLQvtC70Ysg0L/QvtC00YfQtdGA0LrQuNCy0LDQvdC40Y8d</validators>
+              <help>Данное поле определяет имя события.</help>
+              <defaultValue/>
+            </field>
+            <field description="Описание" name="description" nullable="true" type="S">
+              <validators contentType="base64">HEweMCAxMDAdHFIeW15ccHtDbnRybH1dKl5e0J7Qv9C40YHQsNC90LjQtSDQvNC+0LbQtdGCINGB0L7QtNC10YDQttCw0YLRjCDRgtC+0LvRjNC60L4g0L/QtdGH0LDRgtC90YvQtSDRgdC40LzQstC+0LvRix0=</validators>
+              <help>Данное поле применяется для задания удобочитаемого для человека описания события.</help>
+              <defaultValue>
+                <nullValue/>
+              </defaultValue>
+            </field>
+            <field description="Формат" name="format" type="T">
+              <help>Данное поле используется для определения формата данных события.</help>
+              <defaultValue>
+                <table>
+                  <format maxRecords="1" minRecords="1" namingExpression="print({fields}, &apos;{name}&apos;, &apos;, &apos;)">
+                    <fields>
+                      <field description="Минимальное количество записей" name="minRecords" type="I">
+                        <validators contentType="base64">HEweMCAyMTQ3NDgzNjQ3HQ==</validators>
+                        <help>Количество записей должно быть ограничено пределом, иначе, таблица будет рассматриваться как &lt;i&gt;неправильная&lt;/i&gt;.</help>
+                        <defaultValue>0</defaultValue>
+                      </field>
+                      <field description="Максимальное количество записей" extendableSelectionValues="true" name="maxRecords" type="I">
+                        <validators contentType="base64">HEweMCAyMTQ3NDgzNjQ3HQ==</validators>
+                        <selectionValues>
+                          <option description="Не ограничено">2147483647</option>
+                        </selectionValues>
+                        <help>Количество записей должно быть ограничено пределом, иначе, таблица будет рассматриваться как &lt;i&gt;неправильная&lt;/i&gt;.</help>
+                        <defaultValue>2147483647</defaultValue>
+                      </field>
+                      <field description="Поля" name="fields" type="T">
+                        <help>Каждая строка в этом свойстве определяет поле таблицы данных.</help>
+                        <defaultValue>
+                          <table>
+                            <format maxRecords="2147483647" reorderable="true">
+                              <fields>
+                                <field hidden="true" name="oldname" type="S">
+                                  <defaultValue/>
+                                </field>
+                                <field description="Имя" keyfield="true" name="name" type="S">
+                                  <validators contentType="base64">HFIeXHcrXl7QmNC80Y8g0LzQvtC20LXRgiDRgdC+0LTQtdGA0LbQsNGC0Ywg0YLQvtC70YzQutC+INC70LDRgtC40L3RgdC60LjQtSDQsdGD0LrQstGLLCDRhtC40YTRgNGLINC4INGB0LjQvNCy0L7Qu9GLINC/0L7QtNGH0LXRgNC60LjQstCw0L3QuNGPHQ==</validators>
+                                  <help>Имя поля, которое используется для ссылок на него.</help>
+                                  <defaultValue/>
+                                </field>
+                                <field description="Тип" name="type" type="S">
+                                  <selectionValues>
+                                    <option description="Целочисленный">I</option>
+                                    <option description="Строковый">S</option>
+                                    <option description="Булевский">B</option>
+                                    <option description="Длинный целочисленный">L</option>
+                                    <option description="С плавающей запятой">F</option>
+                                    <option description="С плавающей запятой (64-бит)">E</option>
+                                    <option description="Дата">D</option>
+                                    <option description="Табличный">T</option>
+                                    <option description="Цвет">C</option>
+                                    <option description="Бинарный блок">A</option>
+                                  </selectionValues>
+                                  <help>Тип поля.</help>
+                                  <defaultValue>I</defaultValue>
+                                </field>
+                                <field description="Описание" name="description" nullable="true" type="S">
+                                  <validators contentType="base64">HFIeW15ccHtDbnRybH1dKl5e0J7Qv9C40YHQsNC90LjQtSDQvNC+0LbQtdGCINGB0L7QtNC10YDQttCw0YLRjCDRgtC+0LvRjNC60L4g0L/QtdGH0LDRgtC90YvQtSDRgdC40LzQstC+0LvRix0=</validators>
+                                  <help>Текстовое описание поля.</help>
+                                  <defaultValue>
+                                    <nullValue/>
+                                  </defaultValue>
+                                </field>
+                                <field description="По умолчанию" name="defaultValue" nullable="true" type="S">
+                                  <help>Значение поля по умолчанию. Вы можете его не указывать только если поле может содержать значения NULL.</help>
+                                  <defaultValue>
+                                    <nullValue/>
+                                  </defaultValue>
+                                </field>
+                                <field description="Неизменяемое" name="readonly" type="B">
+                                  <help>Флаг, указывающий на то, что значения в этом поле доступны только для чтения. Это относится к редактированию на уровне пользовательского интерфейса, а также к некоторым операциям на уровне модели данных.</help>
+                                  <defaultValue>0</defaultValue>
+                                </field>
+                                <field description="Может быть NULL" name="nullable" type="B">
+                                  <help>Флажок, указывающий, что поле может содержать значение NULL.</help>
+                                  <defaultValue>0</defaultValue>
+                                </field>
+                                <field description="Ключевое" name="key" type="B">
+                                  <help>Флаг, указывающий на то, что поле является частью уникального ID записи, который представляет собой уникальную комбинацию всех ключевых полей, определенных в формате таблицы. Любые объявленные ключевые поля обычно заставляют операцию интеллектуального копирования таблиц использовать специальный алгоритм копирования, который сопоставляет записи по их уникальным комбинациям ключевых полей, а не по номерам записей.</help>
+                                  <defaultValue>0</defaultValue>
+                                </field>
+                                <field description="Допустимые значения" name="selvals" type="T">
+                                  <help>Список значений, которые можно выбрать для поля через раскрывающееся меню. Для каждого значения должно быть определено описание. Описания отображаются при отображении таблицы пользователю, а значения доступны при ссылке на ячейку внутри платформы.</help>
+                                  <defaultValue>
+                                    <table>
+                                      <format maxRecords="2147483647" reorderable="true">
+                                        <fields>
+                                          <field description="Значение" keyfield="true" name="value" nullable="true" type="S">
+                                            <defaultValue>
+                                              <nullValue/>
+                                            </defaultValue>
+                                          </field>
+                                          <field description="Описание" name="description" type="S">
+                                            <defaultValue/>
+                                          </field>
+                                        </fields>
+                                        <validators contentType="base64">HEseHQ==</validators>
+                                      </format>
+                                    </table>
+                                  </defaultValue>
+                                </field>
+                                <field description="Расширяемые допустимые значения" name="extselvals" type="B">
+                                  <help>Флажок, указывающий, что поле может быть установлено на любое значение, включая те, которых нет в списке в значениях выборки.</help>
+                                  <defaultValue>0</defaultValue>
+                                </field>
+                                <field advanced="true" description="Скрытый" name="hidden" type="B">
+                                  <help>Настройка скрывает поле в пользовательском интерфейсе. Но оно остается доступным на уровне модели данных.</help>
+                                  <defaultValue>0</defaultValue>
+                                </field>
+                                <field advanced="true" description="Встроенное" name="inline" type="B">
+                                  <help>&lt;p&gt;Этот флажок имеет особые значения для разных полей:&lt;/p&gt;&lt;ul&gt;&lt;li&gt;Если флажок Встроенное установлен на поле типа Data Block, значение поля будет сохранено в отдельной таблице базы данных. Значение не будет изначально загружено, если сама таблица загружается из базы данных и отправляется в AggreGate Client или внешнее приложение. Однако значение Data Block будет содержать идентификатор блока данных, который можно использовать для запуска загрузки данных Data Block из базы данных сервера. Это подходит для больших бинарных значений, таких как изображение, звук и видеофайлы.&lt;/li&gt;&lt;li&gt;Если флажок Встроенное установлен на поле Цвет, значение поля будет использоваться для выделения записей таблицы, когда она просматривается/редактируется в Редакторе Таблиц Данных. Возможно совместить флажок Встраиваемый с флажком Скрытый, чтобы спрятать в таблице само поле Цвет.&lt;/li&gt;&lt;li&gt;Если флажок Встроенное установлен на поле Таблица данных, значение поля по умолчанию будет иметь тот же формат, что и таблица, которой принадлежат эти поля. Тем самым, это делает возможным создание таблиц с неограниченным числом вложений при помощи Редактора таблиц данных.&lt;/li&gt;&lt;/ul&gt;</help>
+                                  <defaultValue>0</defaultValue>
+                                </field>
+                                <field advanced="true" description="Зашифрованное" name="encrypted" type="B">
+                                  <help>Активирует шифрование значения поля на уровне базы данных.</help>
+                                  <defaultValue>0</defaultValue>
+                                </field>
+                                <field description="Справка" editor="textarea" name="help" nullable="true" type="S">
+                                  <validators contentType="base64">HFIeW15ccHtDbnRybH1dKl5e0J7Qv9C40YHQsNC90LjQtSDQvNC+0LbQtdGCINGB0L7QtNC10YDQttCw0YLRjCDRgtC+0LvRjNC60L4g0L/QtdGH0LDRgtC90YvQtSDRgdC40LzQstC+0LvRix0=</validators>
+                                  <help>Содержимое всплывающего окна, которое отображается пользователю при наведении курсора на поле.</help>
+                                  <defaultValue>
+                                    <nullValue/>
+                                  </defaultValue>
+                                </field>
+                                <field description="Редактор" extendableSelectionValues="true" name="editor" nullable="true" type="S">
+                                  <selectionValues>
+                                    <option description="По умолчанию">
+                                      <nullValue/>
+                                    </option>
+                                    <option description="Список">list</option>
+                                    <option description="Дата">date</option>
+                                    <option description="Время">time</option>
+                                    <option description="Дата/время">dateTime</option>
+                                    <option description="Индикатор">bar</option>
+                                    <option description="Байты">bytes</option>
+                                    <option description="Формат значения">formatString</option>
+                                    <option description="Экземпляр класса">instance</option>
+                                    <option description="Период времени">period</option>
+                                    <option description="Экземпляр внешнего класса">foreignInstance</option>
+                                    <option description="Выражение">expression</option>
+                                    <option description="Выбор функции">functionselector</option>
+                                    <option description="Пароль">password</option>
+                                    <option description="Текстовый редактор">text</option>
+                                    <option description="HTML">html</option>
+                                    <option description="Текстовая область">textarea</option>
+                                    <option description="Иерархический список">hierarchicalList</option>
+                                    <option description="Встроенная текстовая область">etextarea</option>
+                                    <option description="Контекст">context</option>
+                                    <option description="Маска контекстов">contextmask</option>
+                                    <option description="Шрифт">font</option>
+                                    <option description="IP адрес">ip</option>
+                                    <option description="Бокс">box</option>
+                                    <option description="Изображение">image</option>
+                                    <option description="Звук">sound</option>
+                                    <option description="Hex">hex</option>
+                                    <option description="Ссылка">reference</option>
+                                    <option description="Активатор">activator</option>
+                                    <option description="Редактор кода">code</option>
+                                    <option description="Счетчик">spinner</option>
+                                    <option description="Уровень события">eventLevel</option>
+                                    <option description="Временной диапазон">dateRange</option>
+                                    <option description="Вычисление">evaluation</option>
+                                  </selectionValues>
+                                  <help>Данный параметр определяет, как поле отображается и изменяется в пользовательском интерфейсе.</help>
+                                  <defaultValue>
+                                    <nullValue/>
+                                  </defaultValue>
+                                </field>
+                                <field description="Опции редактора" name="editorOptions" nullable="true" type="T">
+                                  <help>Опции редактора/отрисовщика, позволяющие настраивать отрисовку значений поля в пользовательском интерфейсе.</help>
+                                  <defaultValue>
+                                    <nullValue/>
+                                  </defaultValue>
+                                </field>
+                                <field description="Валидаторы" name="validators" nullable="true" type="T">
+                                  <help>Список валидаторов, используемых для проверки, является ли значение подходящим для поля, также как опции для валидации. Платформа предоставляет несколько заранее сконфигурированных валидаторов, используемых внутренне системой для проверки пользовательского ввода.</help>
+                                  <defaultValue>
+                                    <table>
+                                      <format maxRecords="2147483647" reorderable="true">
+                                        <fields>
+                                          <field description="Тип" name="validator" nullable="true" type="S">
+                                            <selectionValues>
+                                              <option description="По умолчанию">
+                                                <nullValue/>
+                                              </option>
+                                              <option description="Валидатор идентификаторов">I</option>
+                                              <option description="Лимиты">L</option>
+                                              <option description="Не NULL">N</option>
+                                              <option description="Регулярное выражение">R</option>
+                                              <option description="Валидатор выражений">E</option>
+                                            </selectionValues>
+                                            <defaultValue>
+                                              <nullValue/>
+                                            </defaultValue>
+                                          </field>
+                                          <field description="Параметры" name="options" type="S">
+                                            <defaultValue/>
+                                          </field>
+                                        </fields>
+                                        <bindings>
+                                          <binding>
+                                            <reference>options#options</reference>
+                                            <expression>{validator} == &apos;E&apos; ? expressionEditorOptions(null) : &quot;&quot;</expression>
+                                          </binding>
+                                        </bindings>
+                                      </format>
+                                    </table>
+                                  </defaultValue>
+                                </field>
+                                <field description="Группа" name="group" nullable="true" type="S">
+                                  <help>Имя группы, к которой относится поле. Все поля из одной группы в пользовательском интерфейсе показываются вместе.</help>
+                                  <defaultValue>
+                                    <nullValue/>
+                                  </defaultValue>
+                                </field>
+                              </fields>
+                              <bindings>
+                                <binding>
+                                  <reference>editorOptions</reference>
+                                  <expression>callFunction(&quot;utilities&quot;, &quot;editorOptions&quot;, {type}, {editor}, {editorOptions})</expression>
+                                </binding>
+                                <binding>
+                                  <reference>editor#choices</reference>
+                                  <expression>{utilities:editors(&apos;{type}&apos;)}</expression>
+                                </binding>
+                              </bindings>
+                              <validators contentType="base64">HEseHQ==</validators>
+                            </format>
+                          </table>
+                        </defaultValue>
+                      </field>
+                      <field description="Сортировка разрешена" name="reorderable" type="B">
+                        <help>Флажок, указывающий, что записи в таблице могут быть переставлены местами (перестроены) во время обработки таблицы.</help>
+                        <defaultValue>1</defaultValue>
+                      </field>
+                      <field description="Запрещено изменение количества записей" name="unresizable" type="B">
+                        <help>Этот флаг указывает, что пользователи не могут добавлять или удалять строки при редактировании таблицы.</help>
+                        <defaultValue>0</defaultValue>
+                      </field>
+                      <field description="Привязки" name="bindings" type="T">
+                        <help>Список привязок данных, определяющих как изменяются значения в таблице при изменении ячеек таблицы или переменных среды во время обработки таблицы.</help>
+                        <defaultValue>
+                          <table>
+                            <format maxRecords="2147483647" reorderable="true">
+                              <fields>
+                                <field description="Цель" name="target" type="S">
+                                  <validators contentType="base64">HEweMSAyMTQ3NDgzNjQ3HQ==</validators>
+                                  <help>Поле &lt;i&gt;Цель&lt;/i&gt; для привязки имеет следующий синтаксис: &lt;b&gt;variable$field[row]#property&lt;/b&gt;. Все элементы привязки являются необязательными, за исключением field. Этот элемент указывает поле в таблице, к которому должны быть применены изменения.</help>
+                                  <defaultValue/>
+                                </field>
+                                <field description="Выражение" editor="expression" name="expression" type="S">
+                                  <editorOptions contentType="base64">HEYeHBxjb250ZXh0HRxTHRxGHk4dHEEeGh0cRB7QmtC+0L3RgtC10LrRgdGCINC/0L4g0YPQvNC+0LvRh9Cw0L3QuNGOHR0cHHRhYmxlHRxUHRxGHk4dHEEeGh0cRB7QotCw0LHQu9C40YbQsCDQv9C+INGD0LzQvtC70YfQsNC90LjRjh0dHBxyZWZlcmVuY2VzHRxUHRxGHk4dHEEeHEYeHBxyZWZlcmVuY2UdHFMdHEEeHRxEHtCh0YHRi9C70LrQsB0dHBxkZXNjcmlwdGlvbh0cUx0cQR4dHEQe0J7Qv9C40YHQsNC90LjQtR0dHR0cRB7QodGB0YvQu9C60LgdHRwcZXhwZWN0ZWRSZXN1bHQdHFMdHEYeTh0cQR4aHRxEHtCS0L7Qt9Cy0YDQsNGJ0LDQtdC80L7QtSDQt9C90LDRh9C10L3QuNC1HR0cHHBlcm1pc3Npb25zRGVzY3JpcHRpb24dHFMdHEYeTh0cQR4aHRxEHtCf0YDQsNCy0LAg0LTQvtGB0YLRg9C/0LAdHRwcY29udGV4dERlc2NyaXB0aW9uHRxTHRxGHk4dHEEeGh0cRB7QntC/0LjRgdCw0L3QuNC1INC60L7QvdGC0LXQutGB0YLQsCDQv9C+INGD0LzQvtC70YfQsNC90LjRjh0dHBx0YWJsZURlc2NyaXB0aW9uHRxTHRxGHk4dHEEeGh0cRB7QntC/0LjRgdCw0L3QuNC1INGC0LDQsdC70LjRhtGLINC/0L4g0YPQvNC+0LvRh9Cw0L3QuNGOHR0cHHJvd0Rlc2NyaXB0aW9uHRxTHRxGHk4dHEEeGh0cRB7QntC/0LjRgdCw0L3QuNC1INGA0Y/QtNCwINC/0L4g0YPQvNC+0LvRh9Cw0L3QuNGOHR0cHHR5cGUdHEkdHEYeSB0cQR4wHRxEHtCi0LjQvx0cUx4c0J7QsdGJ0LjQuR4wHRzQo9GB0LvQvtCy0LjQtR4xHR0dHBxlbnZpcm9ubWVudFZhcmlhYmxlcx0cVB0cRh5OHRxBHhxGHhwcdmFyaWFibGUdHFMdHEEeHRxEHtCf0LXRgNC10LzQtdC90L3QsNGPHR0cHGRlc2NyaXB0aW9uHRxTHRxBHh0cRB7QntC/0LjRgdCw0L3QuNC1HR0dHRxEHtCf0LXRgNC10LzQtdC90L3Ri9C1INC+0LrRgNGD0LbQtdC90LjRjx0dHE0eMR0cWB4xHR0cUh4cGh0cGh0cGh0cT2JqZWN0HRwaHRwaHRzQotC10LrRg9GJ0LDRjyDRgtCw0LHQu9C40YbQsCwg0YIuINC1LiDRgtCw0LHQu9C40YbQsCwg0LIg0LrQvtGC0L7RgNC+0Lkg0L7QsdGA0LDQsdCw0YLRi9Cy0LDRjtGC0YHRjyDQv9GA0LjQstGP0LfQutC4Lh0c0KLQtdC60YPRidCw0Y8g0L7QsdGA0LDQsdCw0YLRi9Cy0LDQtdC80LDRjyDRgdGC0YDQvtC60LAg0YLQsNCx0LvQuNGG0Ysg0L/QviDRg9C80L7Qu9GH0LDQvdC40Y4uHRwwHRwaHR0=</editorOptions>
+                                  <validators contentType="base64">HEweMSAyMTQ3NDgzNjQ3HQ==</validators>
+                                  <help>Выражение привязки может содержать только стандартные ссылки. Если ссылка указывает на ячейку в редактируемой таблице, она разрешиться в значение, содержащееся в ячейке на данный момент (которая может быть изменена пользователем, или в неё может быть записано другое значение  другой привязкой). Во всех других случаях значение будет взято из контекста сервера, как указано в разделе стандартные ссылки.</help>
+                                  <defaultValue/>
+                                </field>
+                              </fields>
+                            </format>
+                          </table>
+                        </defaultValue>
+                      </field>
+                      <field advanced="true" description="Закодированный" editor="textarea" name="encoded" readonly="true" type="S">
+                        <help>Закодированный формат таблицы</help>
+                        <defaultValue/>
+                      </field>
+                      <field description="Выражение именования" editor="expression" name="namingExpression" nullable="true" type="S">
+                        <editorOptions contentType="base64">HEYeHBxjb250ZXh0HRxTHRxGHk4dHEEeGh0cRB7QmtC+0L3RgtC10LrRgdGCINC/0L4g0YPQvNC+0LvRh9Cw0L3QuNGOHR0cHHRhYmxlHRxUHRxGHk4dHEEeGh0cRB7QotCw0LHQu9C40YbQsCDQv9C+INGD0LzQvtC70YfQsNC90LjRjh0dHBxyZWZlcmVuY2VzHRxUHRxGHk4dHEEeHEYeHBxyZWZlcmVuY2UdHFMdHEEeHRxEHtCh0YHRi9C70LrQsB0dHBxkZXNjcmlwdGlvbh0cUx0cQR4dHEQe0J7Qv9C40YHQsNC90LjQtR0dHR0cRB7QodGB0YvQu9C60LgdHRwcZXhwZWN0ZWRSZXN1bHQdHFMdHEYeTh0cQR4aHRxEHtCS0L7Qt9Cy0YDQsNGJ0LDQtdC80L7QtSDQt9C90LDRh9C10L3QuNC1HR0cHHBlcm1pc3Npb25zRGVzY3JpcHRpb24dHFMdHEYeTh0cQR4aHRxEHtCf0YDQsNCy0LAg0LTQvtGB0YLRg9C/0LAdHRwcY29udGV4dERlc2NyaXB0aW9uHRxTHRxGHk4dHEEeGh0cRB7QntC/0LjRgdCw0L3QuNC1INC60L7QvdGC0LXQutGB0YLQsCDQv9C+INGD0LzQvtC70YfQsNC90LjRjh0dHBx0YWJsZURlc2NyaXB0aW9uHRxTHRxGHk4dHEEeGh0cRB7QntC/0LjRgdCw0L3QuNC1INGC0LDQsdC70LjRhtGLINC/0L4g0YPQvNC+0LvRh9Cw0L3QuNGOHR0cHHJvd0Rlc2NyaXB0aW9uHRxTHRxGHk4dHEEeGh0cRB7QntC/0LjRgdCw0L3QuNC1INGA0Y/QtNCwINC/0L4g0YPQvNC+0LvRh9Cw0L3QuNGOHR0cHHR5cGUdHEkdHEYeSB0cQR4wHRxEHtCi0LjQvx0cUx4c0J7QsdGJ0LjQuR4wHRzQo9GB0LvQvtCy0LjQtR4xHR0dHBxlbnZpcm9ubWVudFZhcmlhYmxlcx0cVB0cRh5OHRxBHhxGHhwcdmFyaWFibGUdHFMdHEEeHRxEHtCf0LXRgNC10LzQtdC90L3QsNGPHR0cHGRlc2NyaXB0aW9uHRxTHRxBHh0cRB7QntC/0LjRgdCw0L3QuNC1HR0dHRxEHtCf0LXRgNC10LzQtdC90L3Ri9C1INC+0LrRgNGD0LbQtdC90LjRjx0dHE0eMR0cWB4xHR0cUh4cGh0cGh0cGh0cU3RyaW5nHRwaHRwaHRzQotCw0LHQu9C40YbQsCwg0YLQtdC60YHRgtC+0LLQvtC1INC+0L/QuNGB0LDQvdC40LUg0LrQvtGC0L7RgNC+0Lkg0LLRi9GH0LjRgdC70Y/QtdGC0YHRjy4dHBodHDAdHBodHQ==</editorOptions>
+                        <help>Выражение, определяющее как будет представлена таблица для пользователей в интерфейсе. Он должен возвращать строку, которая будет использоваться в качестве описания таблицы.</help>
+                        <defaultValue>
+                          <nullValue/>
+                        </defaultValue>
+                      </field>
+                    </fields>
+                    <validators contentType="base64">HEUeZTIxcGJsSmxZMjl5WkhOOUlEdzlJSHR0WVhoU1pXTnZjbVJ6ZlNBL0lHNTFiR3dnT2lBbjc3Kzk3Nys5NzcrOTc3Kzk3Nys5NzcrOTc3Kzk3Nys5NzcrOTc3Kzk3Nys5NzcrOUlPKy92ZSsvdmUrL3ZlKy92ZSsvdmUrL3ZlKy92ZSsvdmUrL3ZlKy92U0R2djczdnY3M3Z2NzN2djczdnY3M3Z2NzN2djcwZzc3Kzk3Nys5SU8rL3ZlKy92ZSsvdmUrL3ZlKy92U0R2djczdnY3M3Z2NzN2djcwZzc3Kzk3Nys5NzcrOTc3Kzk3Nys5NzcrOUxDRHZ2NzN2djczdnY3MGc3Nys5NzcrOTc3Kzk3Nys5NzcrOTc3Kzk3Nys5NzcrOTc3Kzk3Nys5NzcrOUp3PT0d</validators>
+                  </format>
+                  <records>
+                    <record/>
+                  </records>
+                </table>
+              </defaultValue>
+            </field>
+            <field description="Справка" name="help" nullable="true" type="S">
+              <help>Данное поле используется для задания подробного описания события.</help>
+              <defaultValue>
+                <nullValue/>
+              </defaultValue>
+            </field>
+            <field description="Уровень" name="level" type="I">
+              <selectionValues>
+                <option description="Отсутствует">0</option>
+                <option description="Уведомление">1</option>
+                <option description="Информация">2</option>
+                <option description="Предупреждение">3</option>
+                <option description="Ошибка">4</option>
+                <option description="Критическая ошибка">5</option>
+              </selectionValues>
+              <help>Данное поле определяет уровень события по умолчанию.</help>
+              <defaultValue>0</defaultValue>
+            </field>
+            <field description="Группа" name="group" nullable="true" type="S">
+              <help>Данное поле определяет к какой группе относится текущее событие. Может быть NULL, если событие не входит в какую-либо группу.</help>
+              <defaultValue>
+                <nullValue/>
+              </defaultValue>
+            </field>
+          </fields>
+          <validators contentType="base64">HEseHQ==</validators>
+        </format>
+      </entry>
+    </formats>
+  </formats>
+</root>
