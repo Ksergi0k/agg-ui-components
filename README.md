@@ -7,6 +7,14 @@
 | [advancedDateTimePicker](advancedDateTimePicker/README.md) | Выбрать период графика, переключиться между онлайн-режимом и архивом, поставить обновления на паузу. |
 | [sessionTable](sessionTable/README.md) | Показать таблицу, сохранить строки в браузере и синхронизировать несколько представлений в одном окне. |
 
+## Примеры
+
+![Онлайн — период 15 минут и кнопка «Пауза»](advancedDateTimePicker/date-time-picker-online.png)
+
+![Архив — выбор начала и окончания периода](advancedDateTimePicker/date-time-picker-archive.png)
+
+![Настройка ключа sessionStorage в свойствах sessionTable2](sessionTable/session-table-properties.png)
+
 ## Подключение
 
 1. Выберите компонент и импортируйте его файл `.prs` в AggreGate.
